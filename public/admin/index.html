@@ -180,6 +180,22 @@
             </div>
           </div>
         </div>
+        <div class="card">
+          <div class="row between">
+            <h3>Картинки и файлы для отправки</h3>
+            <span class="muted small" id="lib-count"></span>
+          </div>
+          <p class="muted small">Бот отправляет их ученикам сам: когда скрипт говорит отправить (напишите в скрипте, например, <b>[сурет: апталық жүйе]</b>) или когда ученик просит то, что есть на картинке. Описание помогает боту понять, что на ней. JPG, PNG, WEBP или PDF до 10 МБ.</p>
+          <form id="lib-form" class="form lib-new">
+            <div class="row">
+              <input id="lib-name" placeholder="Название, напр. «апталық жүйе»" autocomplete="off" />
+              <input id="lib-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" />
+            </div>
+            <input id="lib-desc" placeholder="Что на ней, напр. «Инфографика: как проходит одна учебная неделя»" autocomplete="off" />
+            <div class="row between"><span></span><button class="btn primary" type="submit">Загрузить</button></div>
+          </form>
+          <div id="lib-list" class="lib-list"></div>
+        </div>
       </section>
 
       <!-- WhatsApp -->

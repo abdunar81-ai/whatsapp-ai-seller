@@ -32,6 +32,7 @@ import {
 } from "../store/questions.js";
 import { voiceEnabled } from "../ai/transcribe.js";
 import { readMedia } from "../media.js";
+import { addToLibrary, deleteLibrary, listLibrary, updateLibrary } from "../store/library.js";
 import { login, logout, requireAuth, isAuthed } from "./auth.js";
 
 const startedAt = Date.now();
@@ -259,10 +260,33 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
       const clean = history
         .filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.text === "string")
         .slice(-40);
-      const reply = await replyToCustomer({ chatId: "test:admin", dryRun: true, notifyHuman, askManager: async () => ({ id: 0, duplicate: false }) }, clean);
-      return { reply };
+      const files: string[] = [];
+      const reply = await replyToCustomer(
+        { chatId: "test:admin", dryRun: true, notifyHuman, askManager: async () => ({ id: 0, duplicate: false }), testFiles: files },
+        clean,
+      );
+      return { reply, files };
     }),
   );
+
+  // --- images and PDFs the bot can send ---
+  api.get("/library", h(() => ({ items: listLibrary() })));
+  api.post(
+    "/library",
+    h((req) => {
+      const b = req.body ?? {};
+      const data = Buffer.from(String(b.data ?? ""), "base64");
+      if (!data.length) throw new Error("Выберите файл");
+      const item = addToLibrary(String(b.name ?? ""), String(b.description ?? ""), data, String(b.mimetype ?? ""));
+      console.log(`[admin] library: added "${item.name}"`);
+      return item;
+    }),
+  );
+  api.put(
+    "/library/:id",
+    h((req) => updateLibrary(Number(req.params.id), String(req.body?.name ?? ""), String(req.body?.description ?? ""))),
+  );
+  api.delete("/library/:id", h((req) => deleteLibrary(Number(req.params.id))));
 
   // --- WhatsApp connection ---
   api.get("/whatsapp", h(() => wa.getStatus()));

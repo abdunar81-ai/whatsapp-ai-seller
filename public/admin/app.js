@@ -586,6 +586,7 @@ $("#script-restore").addEventListener("click", async () => {
 
 loaders.tuning = async () => {
   loadScriptVersions().catch(() => {});
+  loadLibrary().catch((err) => toast(err.message));
   const [{ script }, { settings, efforts, models }] = await Promise.all([api("script"), api("settings")]);
   $("#model").innerHTML = models
     .map((m) => `<option value="${m}" ${m === settings.model ? "selected" : ""}>${MODEL_LABELS[m] ?? m}</option>`)
@@ -621,6 +622,77 @@ $("#settings-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------- Images and files the bot sends ----------
+const mediaUrl = (file) => `${BASE}/api/media/${encodeURIComponent(file)}`;
+async function loadLibrary() {
+  const { items } = await api("library");
+  $("#lib-count").textContent = items.length ? `${items.length} шт.` : "";
+  $("#lib-list").innerHTML =
+    items
+      .map(
+        (i) => `<div class="lib-item" data-id="${i.id}">
+        <a class="thumb" href="${mediaUrl(i.file)}" target="_blank" rel="noopener">${
+          i.mimetype === "application/pdf" ? "📄" : `<img src="${mediaUrl(i.file)}" alt="" loading="lazy">`
+        }</a>
+        <input data-f="name" value="${esc(i.name)}" />
+        <textarea data-f="desc" placeholder="Что на ней">${esc(i.description)}</textarea>
+        <div class="row between">
+          <button class="btn danger ghost" data-act="del" type="button">Удалить</button>
+          <button class="btn" data-act="save" type="button">Сохранить</button>
+        </div>
+      </div>`,
+      )
+      .join("") || '<p class="muted small">Пока пусто. Загрузите первую картинку.</p>';
+}
+$("#lib-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const item = btn.closest(".lib-item");
+  const id = item.dataset.id;
+  try {
+    if (btn.dataset.act === "del") {
+      if (!confirm("Удалить файл? Бот больше не сможет его отправлять.")) return;
+      await api(`library/${id}`, { method: "DELETE" });
+      toast("Удалено");
+    } else {
+      await api(`library/${id}`, {
+        method: "PUT",
+        body: { name: item.querySelector("[data-f=name]").value, description: item.querySelector("[data-f=desc]").value },
+      });
+      toast("Сохранено");
+    }
+    await loadLibrary();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+$("#lib-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = $("#lib-file").files[0];
+  const name = $("#lib-name").value.trim();
+  if (!file) return toast("Выберите файл");
+  if (!name) return toast("Укажите название");
+  if (file.size > 10 * 1024 * 1024) return toast("Файл больше 10 МБ");
+  const btn = e.submitter;
+  btn.disabled = true;
+  try {
+    const data = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).split(",")[1]);
+      r.onerror = () => reject(new Error("Не удалось прочитать файл"));
+      r.readAsDataURL(file);
+    });
+    await api("library", { method: "POST", body: { name, description: $("#lib-desc").value, mimetype: file.type, data } });
+    $("#lib-form").reset();
+    toast("Загружено: бот может отправлять этот файл");
+    await loadLibrary();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 let testHistory = [];
 function renderTest() {
   const log = $("#test-log");
@@ -640,7 +712,8 @@ $("#test-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
   btn.textContent = "…";
   try {
-    const { reply } = await api("test", { method: "POST", body: { history: testHistory } });
+    const { reply, files } = await api("test", { method: "POST", body: { history: testHistory } });
+    for (const f of files ?? []) testHistory.push({ role: "assistant", text: `🖼 ${f}` });
     testHistory.push({ role: "assistant", text: reply || "(нет ответа)" });
   } catch (err) {
     testHistory.push({ role: "assistant", text: `⚠️ ${err.message}` });

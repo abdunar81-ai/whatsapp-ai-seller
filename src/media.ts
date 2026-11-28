@@ -49,6 +49,7 @@ export function pruneOldMedia(): void {
   if (!existsSync(MEDIA_DIR)) return;
   const cutoff = Date.now() - KEEP_DAYS * 24 * 3600_000;
   for (const f of readdirSync(MEDIA_DIR)) {
+    if (f.startsWith("lib-")) continue; // the bot's image library (deleted in the panel)
     const file = join(MEDIA_DIR, f);
     if (statSync(file).mtimeMs < cutoff) rmSync(file);
   }

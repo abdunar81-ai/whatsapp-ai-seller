@@ -129,6 +129,16 @@ export class BaileysClient implements WhatsAppClient {
     await this.sock.sendMessage(chatId, { text });
   }
 
+  async sendFile(chatId: string, file: { data: Buffer; mimetype: string; filename: string }, caption?: string): Promise<void> {
+    if (!this.sock) throw new Error("Baileys not started");
+    await this.sock.sendMessage(
+      chatId,
+      file.mimetype.startsWith("image/")
+        ? { image: file.data, caption, mimetype: file.mimetype }
+        : { document: file.data, mimetype: file.mimetype, fileName: file.filename, caption },
+    );
+  }
+
   async setTyping(chatId: string, typing: boolean): Promise<void> {
     await this.sock?.sendPresenceUpdate(typing ? "composing" : "paused", chatId).catch(() => {});
   }

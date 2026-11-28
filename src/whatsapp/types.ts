@@ -49,6 +49,8 @@ export interface WhatsAppStatus {
 export interface WhatsAppClient {
   start(onMessage: MessageHandler): Promise<void>;
   sendText(chatId: string, text: string): Promise<void>;
+  /** Send a photo (shown as an image) or a PDF (as a document), with an optional caption. */
+  sendFile(chatId: string, file: { data: Buffer; mimetype: string; filename: string }, caption?: string): Promise<void>;
   /** Show "typing..." while the bot thinks (best effort). */
   setTyping(chatId: string, typing: boolean): Promise<void>;
   /** Build a chat id for a plain phone number (digits only). */

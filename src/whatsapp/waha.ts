@@ -44,7 +44,7 @@ export class WahaClient implements WhatsAppClient {
       // Photos the AI can read keep their caption; other media is noted so the bot still answers.
       const text = isAudio
         ? ""
-        : payload.hasMedia && !readable
+        : payload.hasMedia && (!readable || payload.fromMe)
           ? [mediaPlaceholder(mimetype), caption].filter(Boolean).join(" ")
           : caption;
       onMessage({
@@ -98,6 +98,16 @@ export class WahaClient implements WhatsAppClient {
 
   async sendText(chatId: string, text: string): Promise<void> {
     await this.post("/api/sendText", { session: this.session, chatId, text });
+  }
+
+  async sendFile(chatId: string, file: { data: Buffer; mimetype: string; filename: string }, caption?: string): Promise<void> {
+    const image = file.mimetype.startsWith("image/");
+    await this.post(image ? "/api/sendImage" : "/api/sendFile", {
+      session: this.session,
+      chatId,
+      caption: caption || undefined,
+      file: { mimetype: file.mimetype, filename: file.filename, data: file.data.toString("base64") },
+    });
   }
 
   async setTyping(chatId: string, typing: boolean): Promise<void> {

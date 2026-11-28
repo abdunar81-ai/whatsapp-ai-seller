@@ -15,13 +15,14 @@ import { correctTranscript } from "./ai/correct.js";
 import { describeAttachment } from "./ai/attachment.js";
 import { mountAdmin } from "./admin/routes.js";
 import { startDailyBackups } from "./backup.js";
-import { maxBytesFor, saveMedia } from "./media.js";
+import { maxBytesFor, readMedia, saveMedia } from "./media.js";
+import type { LibraryItem } from "./store/library.js";
 
 const MAX_HISTORY = 40;
 
 const app = express();
 app.set("trust proxy", "loopback, uniquelocal"); // behind Caddy
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "16mb" })); // library uploads arrive as base64
 app.get("/health", (_req, res) => res.json({ ok: true, provider: config.WHATSAPP_PROVIDER }));
 
 const wa: WhatsAppClient =
@@ -33,19 +34,42 @@ const wa: WhatsAppClient =
 // Remember what we sent (bot replies, panel messages, alerts) so those echoes are not taken for one.
 const ECHO_WINDOW_MS = 5 * 60 * 1000;
 const sentTexts = new Map<string, { text: string; at: number }[]>();
-const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+// Echoes of files we sent come back as "(фото) caption" / "(файл) caption": compare the caption.
+const norm = (t: string) =>
+  t
+    .replace(/^\((фото|стикер|видео|файл|вложение)\)\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+function rememberSent(chatId: string, text: string): void {
+  const list = (sentTexts.get(chatId) ?? []).filter((s) => Date.now() - s.at < ECHO_WINDOW_MS);
+  list.push({ text: norm(text), at: Date.now() });
+  sentTexts.set(chatId, list);
+}
 {
   const send = wa.sendText.bind(wa);
   wa.sendText = async (chatId, text) => {
-    const list = (sentTexts.get(chatId) ?? []).filter((s) => Date.now() - s.at < ECHO_WINDOW_MS);
-    list.push({ text: norm(text), at: Date.now() });
-    sentTexts.set(chatId, list);
+    rememberSent(chatId, text);
     await send(chatId, text);
   };
+  const sendFile = wa.sendFile.bind(wa);
+  wa.sendFile = async (chatId, file, caption) => {
+    rememberSent(chatId, caption ?? "");
+    await sendFile(chatId, file, caption);
+  };
 }
-// Kept for the whole window (not removed on the first match): a duplicate echo must not pause the bot.
+// Kept for the whole window (not removed on the first match): a duplicate echo is still an echo.
 const isEcho = (chatId: string, text: string) =>
   (sentTexts.get(chatId) ?? []).some((s) => s.text === norm(text) && Date.now() - s.at < ECHO_WINDOW_MS);
+
+/** Send a file from the bot's library to a customer and keep it in the chat history. */
+async function sendLibraryFile(chatId: string, item: LibraryItem, caption?: string): Promise<void> {
+  const file = readMedia(item.file);
+  if (!file) throw new Error(`library file missing: ${item.file}`);
+  const ext = item.file.split(".").pop();
+  await wa.sendFile(chatId, { data: file.data, mimetype: item.mimetype, filename: `${item.name}.${ext}` }, caption);
+  logMessage(chatId, "out", `🖼 ${item.name}${caption ? `\n${caption}` : ""}`, undefined, undefined, item.file);
+  console.log(`[bot] sent "${item.name}" to ${chatId}`);
+}
 
 /** Send a fixed message to a customer and keep it in the history. */
 async function sendLogged(chatId: string, text: string): Promise<void> {
@@ -277,7 +301,13 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
   await wa.setTyping(chatId, true);
   try {
     const text = await replyToCustomer(
-      { chatId, senderName, notifyHuman, askManager: askManagerFor(chatId, senderName) },
+      {
+        chatId,
+        senderName,
+        notifyHuman,
+        askManager: askManagerFor(chatId, senderName),
+        sendFile: (item, caption) => sendLibraryFile(chatId, item, caption),
+      },
       history,
     );
     if (text) {

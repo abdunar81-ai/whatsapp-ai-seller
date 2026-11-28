@@ -6,6 +6,7 @@ import { getSettings, readScript } from "../store/settings.js";
 import { knowledgeText } from "../store/questions.js";
 import { recordUsage } from "../store/usage.js";
 import { readImage } from "../media.js";
+import { findLibrary, libraryText, type LibraryItem } from "../store/library.js";
 
 // Reads ANTHROPIC_API_KEY. A hung request must not leave a customer waiting for long: give up
 // after 2 minutes (and retry), instead of the SDK's default of 10.
@@ -13,7 +14,7 @@ const client = new Anthropic({ timeout: 120_000, maxRetries: 2 });
 
 
 // Kept byte-stable for a given script + payment link, so prompt caching keeps hitting.
-function buildSystemPrompt(script: string, knowledge: string, paymentLink: string): string {
+function buildSystemPrompt(script: string, knowledge: string, paymentLink: string, library: string): string {
   // The script decides the sales flow; these rules only say how to work with it.
   const payment = paymentLink
     ? `\n- Payment link: ${paymentLink}. Send it only if the script has a payment step and the customer is ready to pay.`
@@ -45,10 +46,15 @@ How you work:
 - If someone sincerely asks whether they're talking to a bot, say honestly that you are GLUCOSE's AI assistant and a manager can join the chat.
 - Call save_lead whenever you learn something new about the customer (name, grade, subjects, test result, target score, how they prepare now, preferred format, parent's phone) and when the conversation reaches a new stage. Don't mention that you're saving anything.${payment}
 - Every turn must end with a message to the customer, even after calling tools.
+- Images and files: you can send the ones listed in <files> with send_file. Send one when the script says to (e.g. "[сурет: name]" or "send the … image"), or when the customer asks for something a file shows. Call send_file before writing your message; the file arrives first, then your text, so don't describe what's in it at length. Don't send the same file twice in a conversation unless the customer asks, and never make up file names.
 
 <script>
 ${script}
 </script>
+
+<files>
+${library || "(no files yet)"}
+</files>
 
 <knowledge_base>
 Answers the managers gave to earlier questions. Use them like script facts.
@@ -63,6 +69,10 @@ export interface SellerContext {
   notifyHuman: (summary: string) => Promise<void>;
   /** Send a question the script can't answer to the managers; returns its number. */
   askManager: (question: string) => Promise<{ id: number; duplicate: boolean }>;
+  /** Send a file from the image library to the customer (not called in dry runs). */
+  sendFile?: (item: LibraryItem, caption?: string) => Promise<void>;
+  /** Test chat: names of the files the bot would have sent. */
+  testFiles?: string[];
   /** Test chat from the admin panel: nothing is saved and nobody is notified. */
   dryRun?: boolean;
 }
@@ -111,6 +121,26 @@ function buildTools(ctx: SellerContext) {
           );
         }
         return "saved";
+      },
+    }),
+    betaZodTool({
+      name: "send_file",
+      description:
+        "Send an image or PDF from the files list to the customer on WhatsApp. Use the exact name from <files>.",
+      inputSchema: z.object({
+        name: z.string().describe("Exact file name from <files>"),
+        caption: z.string().optional().describe("Optional short caption shown under the image"),
+      }),
+      run: async ({ name, caption }) => {
+        const item = findLibrary(name);
+        if (!item) return `There is no file named "${name}". Available: ${libraryText() || "none"}. Don't mention a file to the customer.`;
+        if (ctx.dryRun) {
+          ctx.testFiles?.push(item.name);
+          return `Test mode: "${item.name}" would be sent now. Continue with your message.`;
+        }
+        if (!ctx.sendFile) return "Sending files is not available. Continue without it.";
+        await ctx.sendFile(item, caption);
+        return `"${item.name}" was sent to the customer. Now write your message.`;
       },
     }),
     betaZodTool({
@@ -208,7 +238,7 @@ export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Prom
   const runner = client.beta.messages.toolRunner({
     model: settings.model,
     max_tokens: 16000,
-    system: buildSystemPrompt(readScript(), knowledgeText(), settings.paymentLink),
+    system: buildSystemPrompt(readScript(), knowledgeText(), settings.paymentLink, libraryText()),
     cache_control: { type: "ephemeral" },
     output_config: { effort: settings.effort },
     // If a safety classifier declines, retry on Anthropic's recommended fallback model.
