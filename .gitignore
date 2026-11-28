@@ -8,3 +8,6 @@ data/bot.db*
 *.log
 waha-sessions/
 .claude/
+data/media/
+data/backups/
+data/script-history/

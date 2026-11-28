@@ -14,6 +14,7 @@ import { transcribe, voiceEnabled } from "./ai/transcribe.js";
 import { correctTranscript } from "./ai/correct.js";
 import { mountAdmin } from "./admin/routes.js";
 import { startDailyBackups } from "./backup.js";
+import { MAX_IMAGE_BYTES, saveImage } from "./media.js";
 
 const MAX_HISTORY = 40;
 
@@ -150,7 +151,21 @@ async function ingest(msg: IncomingMessage): Promise<void> {
     }
   }
 
-  logMessage(msg.chatId, "in", msg.text, msg.senderName, msg.rawText);
+  let media: string | undefined;
+  if (msg.image) {
+    const caption = msg.text.trim();
+    try {
+      const img = await msg.image();
+      if (img.data.length > MAX_IMAGE_BYTES) throw new Error(`image too large (${img.data.length} bytes)`);
+      media = saveImage(img.data, img.mimetype);
+      msg = { ...msg, text: caption ? `📷 ${caption}` : "📷 (фото)" };
+    } catch (err) {
+      console.error("[image] could not download", err);
+      msg = { ...msg, text: `📷 (фото — не удалось открыть)${caption ? ` ${caption}` : ""}` };
+    }
+  }
+
+  logMessage(msg.chatId, "in", msg.text, msg.senderName, msg.rawText, media);
   scheduleReply(msg.chatId, msg.senderName);
 }
 
@@ -173,6 +188,7 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
   const history = recentHistory(chatId, MAX_HISTORY).map((m) => ({
     role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
     text: m.text,
+    image: m.media ?? undefined,
   }));
   if (history.at(-1)?.role !== "user") return; // already answered (e.g. by a manager)
 

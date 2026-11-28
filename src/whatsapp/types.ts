@@ -8,6 +8,8 @@ export interface IncomingMessage {
   rawText?: string;
   /** Present for voice notes: downloads the audio. */
   voice?: () => Promise<{ data: Buffer; mimetype: string }>;
+  /** Present for photos/screenshots: downloads the image. `text` holds the caption. */
+  image?: () => Promise<{ data: Buffer; mimetype: string }>;
 }
 
 export type MessageHandler = (msg: IncomingMessage) => Promise<void>;

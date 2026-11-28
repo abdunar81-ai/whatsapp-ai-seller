@@ -5,6 +5,7 @@ import { LEAD_STAGES, getLead, upsertLead } from "../store/leads.js";
 import { getSettings, readScript } from "../store/settings.js";
 import { knowledgeText } from "../store/questions.js";
 import { recordUsage } from "../store/usage.js";
+import { readImage } from "../media.js";
 
 const client = new Anthropic(); // reads ANTHROPIC_API_KEY
 
@@ -32,6 +33,7 @@ How you work:
   Never tell the customer that the manager will tell them something unless you call ask_manager in this turn, or it is something the script says the manager explains after the "+" handoff (then point them to "+").
 - Call request_human only when the customer agrees to be connected with the manager as the script describes (for example they send "+"), asks for a real person, complains or asks for a refund. Not for price questions (follow the script and offer "+" instead), and not just because you are unsure. Tell the customer the manager will also write to them.
 - You never stop talking to a customer: after request_human or ask_manager, keep answering every message as usual and continue the script (for example the test result step). Don't reply only "the manager will write to you".
+- Messages starting with 📷 are photos the customer sent (the image is attached, followed by their caption, if any). Read them: a screenshot of a test result is the test result; note the score with save_lead and continue the script. If an older photo is no longer attached, rely on what you said about it before.
 - Messages starting with 🎤 are voice notes, transcribed and then corrected automatically; a few words may still be wrong, so read them for meaning, and if one is unclear, ask the customer to repeat or write it.
 - If someone sincerely asks whether they're talking to a bot, say honestly that you are GLUCOSE's AI assistant and a manager can join the chat.
 - Call save_lead whenever you learn something new about the customer (name, grade, subjects, test result, target score, how they prepare now, preferred format, parent's phone) and when the conversation reaches a new stage. Don't mention that you're saving anything.${payment}
@@ -61,7 +63,12 @@ export interface SellerContext {
 export interface Turn {
   role: "user" | "assistant";
   text: string;
+  /** Photo the customer sent: file name in data/media. */
+  image?: string;
 }
+
+/** Only the most recent photos are sent to Claude, to keep replies fast and cheap. */
+const MAX_IMAGES = 3;
 
 const NOTIFY_STAGES = new Set(["ready_to_pay", "parent_call"]);
 
@@ -153,21 +160,36 @@ function buildTools(ctx: SellerContext) {
  */
 export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Promise<string> {
   const settings = getSettings();
-  const messages: Anthropic.Beta.BetaMessageParam[] = history.map((t) => ({
-    role: t.role,
-    content: t.text,
-  }));
-  while (messages.length > 0 && messages[0]!.role !== "user") messages.shift();
-  if (messages.length === 0) return "";
+  const turns = [...history];
+  while (turns.length > 0 && turns[0]!.role !== "user") turns.shift();
+  if (turns.length === 0) return "";
+
+  const withImages = new Set(
+    turns
+      .map((t, i) => (t.role === "user" && t.image ? i : -1))
+      .filter((i) => i >= 0)
+      .slice(-MAX_IMAGES),
+  );
+  const messages: Anthropic.Beta.BetaMessageParam[] = turns.map((t, i) => {
+    const img = withImages.has(i) ? readImage(t.image!) : undefined;
+    if (!img) return { role: t.role, content: t.text };
+    return {
+      role: t.role,
+      content: [
+        { type: "image", source: { type: "base64", media_type: img.mimetype, data: img.data.toString("base64") } },
+        { type: "text", text: t.text },
+      ],
+    };
+  });
 
   // Haiku sometimes answers Kazakh in Russian (e.g. "Видеосабақтар нешеде..."). Letters that
   // exist only in Kazakh settle it; without them, the model decides from the text.
-  const last = messages.at(-1)!;
-  if (last.role === "user" && typeof last.content === "string" && /[әғқңөұүһі]/i.test(last.content)) {
-    last.content = [
-      { type: "text", text: last.content },
-      { type: "text", text: "(The customer wrote in Kazakh: reply in Kazakh.)" },
-    ];
+  const lastUser = [...turns].reverse().find((t) => t.role === "user" && !t.text.startsWith("📷"));
+  if (turns.at(-1)!.role === "user" && lastUser && /[әғқңөұүһі]/i.test(lastUser.text)) {
+    const last = messages.at(-1)!;
+    const blocks: Anthropic.Beta.BetaContentBlockParam[] =
+      typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...(last.content ?? [])];
+    last.content = [...blocks, { type: "text", text: "(The customer writes in Kazakh: reply in Kazakh.)" }];
   }
 
   // Haiku has no server-side fallback (a fallbacks list is rejected), so only send it for Sonnet/Opus.
@@ -204,7 +226,7 @@ export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Prom
   // Declined by a safety filter, or the bot ended without writing anything:
   // never promise a manager without actually telling one.
   const reason = final?.stop_reason === "refusal" ? "the AI declined to answer" : "the bot could not write a reply";
-  const lastStudentMessage = [...history].reverse().find((t) => t.role === "user")?.text ?? "";
+  const lastStudentMessage = [...turns].reverse().find((t) => t.role === "user")?.text ?? "";
   console.warn(`[bot] ${reason} in ${ctx.chatId}; asking a manager`);
   if (!ctx.dryRun) await ctx.askManager(`(${reason}) ${lastStudentMessage}`);
   return HANDOFF_REPLY;

@@ -25,12 +25,14 @@ export class WahaClient implements WhatsAppClient {
       const text: string = payload.body ?? "";
       const media = payload.media as { url?: string; mimetype?: string; error?: unknown } | undefined;
       const isAudio = Boolean(payload.hasMedia && media?.mimetype?.startsWith("audio/"));
-      if (!text && !isAudio) return; // stickers, images without caption, etc.
+      const isImage = Boolean(payload.hasMedia && /^image\/(jpeg|png|webp)/.test(media?.mimetype ?? ""));
+      if (!text && !isAudio && !isImage) return; // stickers without media, files, etc.
       onMessage({
         chatId,
         text: isAudio ? "" : text,
         senderName: payload._data?.notifyName ?? payload._data?.pushName,
         voice: isAudio ? () => this.download(media!) : undefined,
+        image: isImage ? () => this.download(media!) : undefined,
       }).catch((err) => console.error("[waha] handler error", err));
     });
     console.log(`[waha] webhook ready at /webhooks/waha (session "${this.session}")`);
@@ -44,7 +46,7 @@ export class WahaClient implements WhatsAppClient {
       headers: this.apiKey ? { "X-Api-Key": this.apiKey } : {},
     });
     if (!res.ok) throw new Error(`WAHA file download failed: ${res.status}`);
-    return { data: Buffer.from(await res.arrayBuffer()), mimetype: media.mimetype ?? "audio/ogg" };
+    return { data: Buffer.from(await res.arrayBuffer()), mimetype: media.mimetype ?? "application/octet-stream" };
   }
 
   async ownChatId(): Promise<string | undefined> {

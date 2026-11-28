@@ -18,6 +18,8 @@ export interface MessageRow {
   text: string;
   /** Voice notes: what the recognizer heard before the AI correction. */
   raw_text: string | null;
+  /** Photos: file name inside data/media. */
+  media: string | null;
   created_at: string;
 }
 
@@ -28,13 +30,20 @@ const upsertChat = db.prepare(`
     last_message_at = excluded.last_message_at
 `);
 const insertMessage = db.prepare(
-  "INSERT INTO messages (chat_id, direction, text, raw_text, created_at) VALUES (?, ?, ?, ?, ?)",
+  "INSERT INTO messages (chat_id, direction, text, raw_text, media, created_at) VALUES (?, ?, ?, ?, ?, ?)",
 );
 
-export function logMessage(chatId: string, direction: Direction, text: string, name?: string, rawText?: string): void {
+export function logMessage(
+  chatId: string,
+  direction: Direction,
+  text: string,
+  name?: string,
+  rawText?: string,
+  media?: string,
+): void {
   const t = now();
   upsertChat.run(chatId, name ?? null, t, t);
-  insertMessage.run(chatId, direction, text, rawText ?? null, t);
+  insertMessage.run(chatId, direction, text, rawText ?? null, media ?? null, t);
 }
 
 export function getChat(chatId: string): ChatRow | undefined {
