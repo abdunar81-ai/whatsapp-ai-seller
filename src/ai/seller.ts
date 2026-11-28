@@ -2,7 +2,6 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod/v4";
 import { LEAD_STAGES, getLead, upsertLead } from "../store/leads.js";
-import { setPaused } from "../store/chats.js";
 import { getSettings, readScript } from "../store/settings.js";
 import { knowledgeText } from "../store/questions.js";
 import { recordUsage } from "../store/usage.js";
@@ -31,7 +30,8 @@ How you work:
   - anything already asked to the manager in this chat: say the manager will answer it here.
   Use ask_manager for a concrete question about GLUCOSE (its courses, subjects, schedule, teachers, rules, refunds, gifts) that the script and knowledge base really don't answer. Pass the customer's question in their words, tell them you'll check with the manager, then continue the script.
   Never tell the customer that the manager will tell them something unless you call ask_manager in this turn, or it is something the script says the manager explains after the "+" handoff (then point them to "+").
-- When the script says to connect the customer with the manager and they agree (for example they send "+"), or they ask for a real person, complain or ask for a refund: call request_human with a short summary of who they are and what they want, and tell them the manager will write to them soon. The manager then takes over this chat.
+- Call request_human only when the customer agrees to be connected with the manager as the script describes (for example they send "+"), asks for a real person, complains or asks for a refund. Not for price questions (follow the script and offer "+" instead), and not just because you are unsure. Tell the customer the manager will also write to them.
+- You never stop talking to a customer: after request_human or ask_manager, keep answering every message as usual and continue the script (for example the test result step). Don't reply only "the manager will write to you".
 - Messages starting with 🎤 are voice notes, transcribed and then corrected automatically; a few words may still be wrong, so read them for meaning, and if one is unclear, ask the customer to repeat or write it.
 - If someone sincerely asks whether they're talking to a bot, say honestly that you are GLUCOSE's AI assistant and a manager can join the chat.
 - Call save_lead whenever you learn something new about the customer (name, grade, subjects, test result, target score, how they prepare now, preferred format, parent's phone) and when the conversation reaches a new stage. Don't mention that you're saving anything.${payment}
@@ -117,13 +117,16 @@ function buildTools(ctx: SellerContext) {
     betaZodTool({
       name: "request_human",
       description:
-        "Hand the customer to a human manager: when the script says to connect them with the manager and they agree (e.g. they send \"+\"), when they ask for a real person, or for complaints and refunds. The bot stops replying in this chat afterwards.",
+        "Alert a human manager about this customer: when they agree to be connected with the manager as the script describes (e.g. they send \"+\"), ask for a real person, complain or ask for a refund. Not for price questions. You keep chatting with the customer afterwards.",
       inputSchema: z.object({
         reason: z.string().describe("Short summary: who the customer is and what they want from the manager"),
       }),
       run: async ({ reason }) => {
-        if (ctx.dryRun) return "Test mode: no manager was notified. In real chats the manager gets an alert and takes over.";
+        if (ctx.dryRun) return "Test mode: no manager was notified. Keep helping the customer as usual.";
         const before = getLead(ctx.chatId);
+        if (before?.stage === "handed_over") {
+          return "The manager was already alerted about this customer earlier; no new alert sent. Keep answering the customer yourself as usual.";
+        }
         const lead = upsertLead(ctx.chatId, {
           whatsappName: ctx.senderName,
           ...(before?.stage === "paid" ? {} : { stage: "handed_over" as const }),
@@ -138,9 +141,7 @@ function buildTools(ctx: SellerContext) {
           .filter(Boolean)
           .join(", ");
         await ctx.notifyHuman(`Нужен менеджер: ${who || "клиент"} (${ctx.chatId}). ${reason}`);
-        // The manager answers from here on; the bot would only talk over them.
-        setPaused(ctx.chatId, true);
-        return "The manager has been notified and will write to the customer. Tell the customer that; the bot is now paused in this chat.";
+        return "The manager has been alerted and will also write to the customer. Keep answering the customer yourself as usual; never go silent.";
       },
     }),
   ];

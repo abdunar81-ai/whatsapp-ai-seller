@@ -335,7 +335,7 @@ async function openChat(id, keepScroll = false) {
       )
       .join("")}</div>
     <form id="chat-send" class="row">
-      <input id="chat-text" placeholder="Написать от менеджера… (бот в этом чате встанет на паузу)" autocomplete="off" />
+      <input id="chat-text" placeholder="Написать от менеджера… (бот продолжит отвечать)" autocomplete="off" />
       <button class="btn primary" type="submit">Отправить</button>
     </form>`;
   const bubbles = view.querySelector(".bubbles");

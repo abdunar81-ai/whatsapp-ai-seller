@@ -6,7 +6,7 @@ import { replyToCustomer } from "./ai/seller.js";
 import { BaileysClient } from "./whatsapp/baileys.js";
 import { WahaClient } from "./whatsapp/waha.js";
 import type { IncomingMessage, WhatsAppClient } from "./whatsapp/types.js";
-import { getChat, logMessage, recentHistory } from "./store/chats.js";
+import { getChat, logMessage, recentHistory, unansweredChats } from "./store/chats.js";
 import { getSettings } from "./store/settings.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
 import { getLead } from "./store/leads.js";
@@ -206,7 +206,29 @@ function enqueue(msg: IncomingMessage): Promise<void> {
   return runInChatQueue(msg.chatId, () => ingest(msg));
 }
 
+// Safety net: a student must never be left without an answer (bot restarted mid-reply,
+// a Claude error, a chat that was paused before). Every few minutes, answer any chat whose
+// last message is from the student and is less than 24 hours old (WhatsApp's reply window).
+const SWEEP_EVERY_MS = 5 * 60_000;
+const swept = new Map<string, number>(); // chat -> last message id we already retried
+
+async function answerUnanswered(): Promise<void> {
+  if (!getSettings().botEnabled) return;
+  const to = new Date(Date.now() - 2 * 60_000).toISOString(); // leave fresh messages to the normal reply
+  const from = new Date(Date.now() - 24 * 3600_000).toISOString();
+  for (const c of unansweredChats(from, to)) {
+    if (replyTimers.has(c.chat_id) || queues.has(c.chat_id)) continue; // already being answered
+    if (swept.get(c.chat_id) === c.last_id) continue; // tried once; don't loop on a failing chat
+    if (await isStaffChat(c.chat_id)) continue;
+    swept.set(c.chat_id, c.last_id);
+    console.log(`[bot] answering an unanswered message in ${c.chat_id}`);
+    void runInChatQueue(c.chat_id, () => reply(c.chat_id, c.name ?? undefined));
+  }
+}
+
 startDailyBackups();
+setTimeout(() => void answerUnanswered().catch((e) => console.error("[bot] sweep failed", e)), 30_000);
+setInterval(() => void answerUnanswered().catch((e) => console.error("[bot] sweep failed", e)), SWEEP_EVERY_MS);
 mountAdmin(app, wa, notifyHuman);
 await wa.start(enqueue);
 app.listen(config.PORT, () => {

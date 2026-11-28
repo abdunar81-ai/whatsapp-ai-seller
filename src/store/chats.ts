@@ -81,3 +81,14 @@ export function chatMessages(chatId: string): MessageRow[] {
     .all(chatId)
     .reverse() as unknown as MessageRow[];
 }
+
+/** Chats whose latest message is from the student, written between `from` and `to` (ISO times). */
+export function unansweredChats(from: string, to: string): { chat_id: string; name: string | null; last_id: number }[] {
+  return db
+    .prepare(
+      `SELECT c.chat_id, c.name, m.id AS last_id FROM chats c
+       JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE chat_id = c.chat_id)
+       WHERE m.direction = 'in' AND m.created_at BETWEEN ? AND ? AND c.paused = 0`,
+    )
+    .all(from, to) as { chat_id: string; name: string | null; last_id: number }[];
+}

@@ -150,9 +150,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
       const text = String(req.body?.text ?? "").trim();
       if (!text) throw new Error("Пустое сообщение");
       await wa.sendText(chatId, text);
-      logMessage(chatId, "manual", text);
-      // A human answered: stop the bot in this chat until someone turns it back on.
-      setPaused(chatId, true);
+      logMessage(chatId, "manual", text); // the bot sees it in the history and keeps replying
     }),
   );
 
