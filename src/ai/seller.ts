@@ -7,7 +7,10 @@ import { knowledgeText } from "../store/questions.js";
 import { recordUsage } from "../store/usage.js";
 import { readImage } from "../media.js";
 
-const client = new Anthropic(); // reads ANTHROPIC_API_KEY
+// Reads ANTHROPIC_API_KEY. A hung request must not leave a customer waiting for long: give up
+// after 2 minutes (and retry), instead of the SDK's default of 10.
+const client = new Anthropic({ timeout: 120_000, maxRetries: 2 });
+
 
 // Kept byte-stable for a given script + payment link, so prompt caching keeps hitting.
 function buildSystemPrompt(script: string, knowledge: string, paymentLink: string): string {
@@ -31,9 +34,13 @@ How you work:
   - anything already asked to the manager in this chat: say the manager will answer it here.
   Use ask_manager for a concrete question about GLUCOSE (its courses, subjects, schedule, teachers, rules, refunds, gifts) that the script and knowledge base really don't answer. Pass the customer's question in their words, tell them you'll check with the manager, then continue the script.
   Never tell the customer that the manager will tell them something unless you call ask_manager in this turn, or it is something the script says the manager explains after the "+" handoff (then point them to "+").
-- Call request_human only when the customer agrees to be connected with the manager as the script describes (for example they send "+"), asks for a real person, complains or asks for a refund. Not for price questions (follow the script and offer "+" instead), and not just because you are unsure. Tell the customer the manager will also write to them.
+- request_human alerts a manager about this customer; you keep replying afterwards. Use it only when:
+  - the customer sends "+" or clearly agrees after the script offers to connect them with the manager;
+  - they ask in their own words for a real person, a manager or a call;
+  - they complain or ask for a refund.
+  Never call it for prices, payment, questions you can't answer (follow the script or use ask_manager), or just because the script or a message mentions the manager. When you call it, pass a short summary of who they are and what they want, and tell them the manager will also write to them.
 - You never stop talking to a customer: after request_human or ask_manager, keep answering every message as usual and continue the script (for example the test result step). Don't reply only "the manager will write to you".
-- Messages starting with 📷 are photos the customer sent (the image is attached, followed by their caption, if any). Read them: a screenshot of a test result is the test result; note the score with save_lead and continue the script. If an older photo is no longer attached, rely on what you said about it before.
+- Messages starting with 📷 are photos or PDFs the customer sent. The text after 📷 is an automatic description; the most recent photos are also attached as images, so read them yourself. A screenshot of a test result is the test result: note the scores with save_lead and continue the script. "(фото)", "(стикер)", "(видео)", "(файл)" or "(вложение)" is media you can't see: if it may be their test result, ask them to write the scores; for a sticker, reply briefly and continue the script.
 - Messages starting with 🎤 are voice notes, transcribed and then corrected automatically; a few words may still be wrong, so read them for meaning, and if one is unclear, ask the customer to repeat or write it.
 - If someone sincerely asks whether they're talking to a bot, say honestly that you are GLUCOSE's AI assistant and a manager can join the chat.
 - Call save_lead whenever you learn something new about the customer (name, grade, subjects, test result, target score, how they prepare now, preferred format, parent's phone) and when the conversation reaches a new stage. Don't mention that you're saving anything.${payment}
@@ -147,6 +154,7 @@ function buildTools(ctx: SellerContext) {
         ]
           .filter(Boolean)
           .join(", ");
+
         await ctx.notifyHuman(`Нужен менеджер: ${who || "клиент"} (${ctx.chatId}). ${reason}`);
         return "The manager has been alerted and will also write to the customer. Keep answering the customer yourself as usual; never go silent.";
       },
@@ -210,17 +218,30 @@ export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Prom
     messages,
   });
 
+  const textOf = (m: Anthropic.Beta.BetaMessage | undefined) =>
+    (m?.content ?? [])
+      .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n")
+      .trim();
+
   let final: Anthropic.Beta.BetaMessage | undefined;
+  let nudged = false;
   for await (const message of runner) {
     recordUsage(ctx.dryRun ? "test:admin" : ctx.chatId, message.model, message.usage);
     final = message;
+    // The model sometimes ends after its tool calls without writing to the customer. Ask once more
+    // instead of falling back to "the manager will answer".
+    if (!nudged && message.stop_reason === "end_turn" && !textOf(message)) {
+      nudged = true;
+      runner.pushMessages(
+        ...(message.content.length ? [{ role: "assistant" as const, content: message.content }] : []),
+        { role: "user", content: "(You ended without a message to the customer. Write your reply to the customer now.)" },
+      );
+    }
   }
 
-  const text = (final?.content ?? [])
-    .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
-    .map((b) => b.text)
-    .join("\n")
-    .trim();
+  const text = textOf(final);
   if (final && final.stop_reason !== "refusal" && text) return text;
 
   // Declined by a safety filter, or the bot ended without writing anything:

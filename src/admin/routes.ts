@@ -31,7 +31,7 @@ import {
   updateKnowledge,
 } from "../store/questions.js";
 import { voiceEnabled } from "../ai/transcribe.js";
-import { readImage } from "../media.js";
+import { readMedia } from "../media.js";
 import { login, logout, requireAuth, isAuthed } from "./auth.js";
 
 const startedAt = Date.now();
@@ -137,7 +137,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   api.get("/chats", h(() => listChats()));
   api.get("/chats/:id/messages", h((req) => ({ chat: getChat(String(req.params.id)), messages: chatMessages(String(req.params.id)) })));
   api.get("/media/:name", (req, res) => {
-    const img = readImage(String(req.params.name));
+    const img = readMedia(String(req.params.name));
     if (!img) return res.sendStatus(404);
     res.setHeader("Content-Type", img.mimetype);
     res.setHeader("Cache-Control", "private, max-age=86400");

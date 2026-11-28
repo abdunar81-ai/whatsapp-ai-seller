@@ -326,9 +326,11 @@ async function openChat(id, keepScroll = false) {
     <div class="bubbles">${messages
       .map(
         (m) => `<div class="bubble ${m.direction}">${
-          m.media
-            ? `<a href="${BASE}/api/media/${encodeURIComponent(m.media)}" target="_blank" rel="noopener"><img class="photo" src="${BASE}/api/media/${encodeURIComponent(m.media)}" alt="фото" loading="lazy"></a>`
-            : ""
+          !m.media
+            ? ""
+            : m.media.endsWith(".pdf")
+              ? `<a class="file" href="${BASE}/api/media/${encodeURIComponent(m.media)}" target="_blank" rel="noopener">📄 Открыть PDF</a>`
+              : `<a href="${BASE}/api/media/${encodeURIComponent(m.media)}" target="_blank" rel="noopener"><img class="photo" src="${BASE}/api/media/${encodeURIComponent(m.media)}" alt="фото" loading="lazy"></a>`
         }${esc(m.text)}${
           m.raw_text && m.raw_text !== m.text.replace(/^🎤 /, "")
             ? `<div class="raw" title="Как услышал Whisper до исправления">распознано: ${esc(m.raw_text)}</div>`

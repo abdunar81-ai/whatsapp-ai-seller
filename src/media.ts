@@ -2,30 +2,47 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-// Photos students send (e.g. test-result screenshots), kept for 60 days.
+// Photos and PDFs students send (e.g. test-result screenshots), kept for 60 days.
 export const MEDIA_DIR = "data/media";
 const KEEP_DAYS = 60;
-/** Claude accepts images up to 5 MB. */
+/** Claude accepts images up to 5 MB; PDFs may be larger. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
-const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-const TYPE: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
+export type ImageType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
 
-export function saveImage(data: Buffer, mimetype: string): string {
-  const ext = EXT[mimetype.split(";")[0]!.trim()] ?? "jpg";
+const EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "application/pdf": "pdf",
+};
+const TYPE: Record<string, string> = Object.fromEntries(Object.entries(EXT).map(([t, e]) => [e, t]));
+
+export const maxBytesFor = (mimetype: string) => (mimetype === "application/pdf" ? MAX_PDF_BYTES : MAX_IMAGE_BYTES);
+
+export function saveMedia(data: Buffer, mimetype: string): string {
+  const ext = EXT[mimetype.split(";")[0]!.trim()] ?? "bin";
   mkdirSync(MEDIA_DIR, { recursive: true });
   const name = `${new Date().toISOString().slice(0, 10)}-${randomUUID()}.${ext}`;
   writeFileSync(join(MEDIA_DIR, name), data);
   return name;
 }
 
-/** A saved image, or undefined if the name is not a plain file in data/media. */
-export function readImage(name: string): { data: Buffer; mimetype: "image/jpeg" | "image/png" | "image/webp" } | undefined {
-  if (!/^[\w-]+\.(jpg|png|webp)$/.test(name)) return undefined;
+/** A saved file, or undefined if the name is not a plain file in data/media. */
+export function readMedia(name: string): { data: Buffer; mimetype: string } | undefined {
+  const m = /^[\w-]+\.(jpg|png|gif|webp|pdf)$/.exec(name);
+  if (!m) return undefined;
   const file = join(MEDIA_DIR, name);
   if (!existsSync(file)) return undefined;
-  const mimetype = TYPE[name.split(".").pop()!] as "image/jpeg" | "image/png" | "image/webp";
-  return { data: readFileSync(file), mimetype };
+  return { data: readFileSync(file), mimetype: TYPE[m[1]!]! };
+}
+
+/** A saved photo (not a PDF), to attach to a Claude request. */
+export function readImage(name: string): { data: Buffer; mimetype: ImageType } | undefined {
+  const f = readMedia(name);
+  return f && f.mimetype.startsWith("image/") ? { data: f.data, mimetype: f.mimetype as ImageType } : undefined;
 }
 
 export function pruneOldMedia(): void {
