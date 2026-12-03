@@ -22,6 +22,8 @@ const schema = z.object({
   // Hours from UTC for daily stats (Kazakhstan = 5)
   TZ_OFFSET_HOURS: z.coerce.number().default(5),
   SESSION_SECRET: z.string().default(""),
+  // The test bot (Telegram) sends finished results to POST /api/test-result with this secret (empty = off)
+  TEST_RESULT_SECRET: z.string().default(""),
 });
 
 export const config = schema.parse(process.env);

@@ -26,8 +26,8 @@
 
 Сізге таңдау пәндеріңізге сәйкес пробный тестімізді жіберемін:
 
-БИО-ХИМ: https://glucoseonline.github.io/glucose-tests1/glucose_bio_chem_a_test%20(6).html
-БИО-ГЕО: https://glucoseonline.github.io/glucose-tests1/glucose_bio_geo_a_test%20(1).html
+БИО-ХИМ: https://glucoseonline.github.io/glucose-tests1/glucose_bio_chem_a_test%20(6).html?ref={ref}
+БИО-ГЕО: https://glucoseonline.github.io/glucose-tests1/glucose_bio_geo_a_test%20(1).html?ref={ref}
 
 Тестті аяқтаған соң *нәтижеңізді маған жіберіңіз*. Бірге талдап, әрі қарай қалай дайындалған тиімді болатыны бойынша тегін консультация беремін😊
 

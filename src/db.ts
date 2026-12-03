@@ -79,6 +79,9 @@ if (!chatCols.includes("handoff_at")) db.exec("ALTER TABLE chats ADD COLUMN hand
 // Reminders sent to a student who got the test link but went quiet (0, 1 or 2), and when the last one went out.
 if (!chatCols.includes("followup_count")) db.exec("ALTER TABLE chats ADD COLUMN followup_count INTEGER NOT NULL DEFAULT 0");
 if (!chatCols.includes("followup_at")) db.exec("ALTER TABLE chats ADD COLUMN followup_at TEXT");
+// Personal code in the student's link to the test bot, so its results come back to this chat.
+if (!chatCols.includes("test_ref")) db.exec("ALTER TABLE chats ADD COLUMN test_ref TEXT");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS chats_test_ref ON chats (test_ref)");
 if (!chatCols.includes("paused_reason")) {
   db.exec("ALTER TABLE chats ADD COLUMN paused_reason TEXT");
   // Chats the bot paused itself before this column existed: handed over, and no manager has written since.

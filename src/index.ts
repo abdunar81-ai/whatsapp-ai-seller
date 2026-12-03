@@ -6,10 +6,21 @@ import { HANDOFF_REPLY, replyToCustomer, type Turn } from "./ai/seller.js";
 import { BaileysClient } from "./whatsapp/baileys.js";
 import { WahaClient } from "./whatsapp/waha.js";
 import type { IncomingMessage, WhatsAppClient } from "./whatsapp/types.js";
-import { getChat, logMessage, markFollowUp, quietTestChats, recentHistory, unansweredChats } from "./store/chats.js";
+import {
+  findChatForResult,
+  getChat,
+  logMessage,
+  markFollowUp,
+  quietTestChats,
+  recentHistory,
+  testRefFor,
+  unansweredChats,
+} from "./store/chats.js";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import { getSettings } from "./store/settings.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
-import { getLead } from "./store/leads.js";
+import { getLead, upsertLead } from "./store/leads.js";
 import { transcribe, voiceEnabled } from "./ai/transcribe.js";
 import { correctTranscript } from "./ai/correct.js";
 import { describeAttachment } from "./ai/attachment.js";
@@ -311,8 +322,9 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
       history,
     );
     if (text) {
-      await sendWithRetry(chatId, text);
-      logMessage(chatId, "out", text);
+      const filled = withTestRef(chatId, text);
+      await sendWithRetry(chatId, filled);
+      logMessage(chatId, "out", filled);
     }
     failures.delete(chatId);
   } catch (err) {
@@ -436,13 +448,125 @@ async function sendFollowUp(chatId: string, n: number, senderName?: string): Pro
       history,
     );
     if (!text || text === HANDOFF_REPLY) return void console.warn(`[follow-up] no reminder written for ${chatId}`);
-    await sendWithRetry(chatId, text);
-    logMessage(chatId, "out", text);
+    const filled = withTestRef(chatId, text);
+    await sendWithRetry(chatId, filled);
+    logMessage(chatId, "out", filled);
     console.log(`[follow-up] reminder ${n} sent to ${chatId} after ${hours}h of silence`);
   } catch (err) {
     console.error(`[follow-up] reminder ${n} to ${chatId} failed`, err);
   }
 }
+
+/** Links to the test bot carry {ref}: the student's personal code, so the result finds this chat. */
+function withTestRef(chatId: string, text: string): string {
+  return text.includes("{ref}") ? text.replaceAll("{ref}", testRefFor(chatId)) : text;
+}
+
+// Test results sent the moment a student finishes the online test. The result goes into the chat
+// like a message from the student (marked 📊), so the bot answers it right away.
+//
+// Two kinds of sender:
+// - trusted (a server holding TEST_RESULT_SECRET): matched by personal code or phone number;
+// - the test page itself, in the student's browser. A page is public, so it can't keep a secret:
+//   it is matched by the personal code in its link (?ref=..., unguessable), or by phone only for a
+//   student still waiting to send a result, and is rate-limited per IP.
+const testResult = z.object({
+  secret: z.string().optional(), // for senders that can't set an Authorization header
+  ref: z.string().max(64).optional(),
+  phone: z.string().max(32).optional(),
+  name: z.string().max(100).optional(),
+  test: z.string().max(200).optional(), // test name, e.g. "А нүктені анықтаушы деңгейлік тест (Био+Хим)"
+  score: z.union([z.number(), z.string().max(20)]),
+  max_score: z.union([z.number(), z.string().max(20)]).optional(),
+  subjects: z.string().max(100).optional(),
+  details: z.union([z.string().max(1000), z.record(z.string(), z.union([z.number(), z.string()]))]).optional(),
+  time_up: z.boolean().optional(),
+});
+
+function secretMatches(given: string): boolean {
+  if (!config.TEST_RESULT_SECRET) return false;
+  const h = (s: string) => createHmac("sha256", "cmp").update(s).digest();
+  return timingSafeEqual(h(given), h(config.TEST_RESULT_SECRET));
+}
+
+const PUBLIC_LIMIT = 10; // results per IP per hour from test pages
+const publicHits = new Map<string, number[]>();
+function overPublicLimit(ip: string): boolean {
+  const hits = (publicHits.get(ip) ?? []).filter((t) => Date.now() - t < HOUR);
+  hits.push(Date.now());
+  publicHits.set(ip, hits);
+  return hits.length > PUBLIC_LIMIT;
+}
+
+// Pages send text/plain (no CORS preflight, nothing to read back); servers send JSON.
+app.options("/api/test-result", (_req, res) => {
+  res.set({ "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization" });
+  res.sendStatus(204);
+});
+app.post("/api/test-result", express.text({ type: "text/plain", limit: "64kb" }), async (req, res) => {
+  res.set("Access-Control-Allow-Origin", "*");
+  let body: unknown = req.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return void res.status(400).json({ error: "bad payload" });
+    }
+  }
+  const parsed = testResult.safeParse(body);
+  const given = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "") || (parsed.success ? (parsed.data.secret ?? "") : "");
+  const trusted = secretMatches(given);
+  if (given && !trusted) return void res.status(401).json({ error: "bad secret" });
+  if (!parsed.success) return void res.status(400).json({ error: "bad payload", issues: parsed.error.issues });
+  if (!trusted && overPublicLimit(req.ip ?? "?")) return void res.status(429).json({ error: "too many results" });
+  const r = parsed.data;
+
+  const details =
+    typeof r.details === "string" ? r.details : r.details ? Object.entries(r.details).map(([k, v]) => `${k}: ${v}`).join(", ") : "";
+  const score = r.max_score !== undefined ? `${r.score}/${r.max_score}` : String(r.score);
+  const summary = [
+    score,
+    (r.subjects || r.test) && `(${r.subjects ?? r.test})`,
+    details && `— ${details}`,
+    r.time_up && "— уақыт бітті",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  let match = findChatForResult(r.ref, r.phone);
+  if (match && match.by === "phone" && !trusted) {
+    // Anyone can type a phone number into a public page: only accept it for a student who is
+    // waiting to send a test result.
+    const lead = getLead(match.chatId);
+    const waiting = !lead?.testResult && (!lead || ["new", "qualifying", "test_sent"].includes(lead.stage));
+    if (!waiting) match = undefined;
+  }
+  if (!match) {
+    console.warn(`[test-result] no chat for ref=${r.ref ?? "-"} phone=${r.phone ?? "-"}: ${summary}`);
+    await sendAlert(
+      `📊 Пришёл результат теста, но чат в WhatsApp не найден: ${r.name ?? "без имени"}${r.phone ? ` ${r.phone}` : ""}\n${summary}`,
+    );
+    return void res.status(404).json({ error: "student not found", alerted_manager: true });
+  }
+  const { chatId } = match;
+
+  const text = `📊 Тест нәтижесі (тесттен автоматты түрде келді): ${summary}`;
+  const last = recentHistory(chatId, 1)[0];
+  if (last?.text === text) return void res.json({ ok: true, duplicate: true }); // the sender retried
+  res.json({ ok: true });
+  console.log(`[test-result] ${chatId} (by ${match.by}${trusted ? "" : ", from page"}): ${summary}`);
+  void runInChatQueue(chatId, async () => {
+    upsertLead(chatId, {
+      testResult: summary,
+      ...(r.subjects ? { subjects: r.subjects } : {}),
+      ...(!getLead(chatId)?.name && r.name ? { name: r.name } : {}),
+    });
+    logMessage(chatId, "in", text);
+    failures.delete(chatId);
+    if (await botMayReply(chatId)) scheduleReply(chatId, undefined, 1000);
+    else if (getSettings().botEnabled) await alertPausedChat(chatId, text);
+  });
+});
 
 startDailyBackups();
 mountAdmin(app, wa, notifyHuman);

@@ -42,6 +42,8 @@ How you work:
   Never call it for prices, payment, questions you can't answer (follow the script or use ask_manager), or just because the script or a message mentions the manager. When you call it, pass a short summary of who they are and what they want, and tell them the manager will also write to them.
 - You never stop talking to a customer: after request_human or ask_manager, keep answering every message as usual and continue the script (for example the test result step). Don't reply only "the manager will write to you".
 - Messages starting with 📷 are photos or PDFs the customer sent. The text after 📷 is an automatic description; the most recent photos are also attached as images, so read them yourself. A screenshot of a test result is the test result: note the scores with save_lead and continue the script. "(фото)", "(стикер)", "(видео)", "(файл)" or "(вложение)" is media you can't see: if it may be their test result, ask them to write the scores; for a sticker, reply briefly and continue the script.
+- Messages starting with 📊 are test results that GLUCOSE's online test sent automatically the moment the student finished; the student didn't type them. Treat it as their test result: save it with save_lead (testResult), thank them, mention the score briefly and warmly, and continue from the script's result step. Never ask them to send the result again.
+- Links in the script that contain {ref} (for example the test links): copy them exactly, with {ref}; it is replaced automatically with the student's personal code, so their result comes back to this chat.
 - Messages starting with 🎤 are voice notes, transcribed and then corrected automatically; a few words may still be wrong, so read them for meaning, and if one is unclear, ask the customer to repeat or write it.
 - If someone sincerely asks whether they're talking to a bot, say honestly that you are GLUCOSE's AI assistant and a manager can join the chat.
 - Call save_lead whenever you learn something new about the customer (name, grade, subjects, test result, target score, how they prepare now, preferred format, parent's phone) and when the conversation reaches a new stage. Don't mention that you're saving anything.${payment}
@@ -222,7 +224,7 @@ export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Prom
 
   // Haiku sometimes answers Kazakh in Russian (e.g. "Видеосабақтар нешеде..."). Letters that
   // exist only in Kazakh settle it; without them, the model decides from the text.
-  const lastUser = [...turns].reverse().find((t) => t.role === "user" && !t.text.startsWith("📷"));
+  const lastUser = [...turns].reverse().find((t) => t.role === "user" && !/^[📷📊]/u.test(t.text));
   if (turns.at(-1)!.role === "user" && lastUser && /[әғқңөұүһі]/i.test(lastUser.text)) {
     const last = messages.at(-1)!;
     const blocks: Anthropic.Beta.BetaContentBlockParam[] =

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { db, now } from "../db.js";
 
 export type Direction = "in" | "out" | "manual";
@@ -114,6 +115,34 @@ export function quietTestChats(since: string): {
 
 export function markFollowUp(chatId: string, count: number): void {
   db.prepare("UPDATE chats SET followup_count = ?, followup_at = ? WHERE chat_id = ?").run(count, now(), chatId);
+}
+
+/** The chat's personal code for test-bot links (created on first use). */
+export function testRefFor(chatId: string): string {
+  const row = db.prepare("SELECT test_ref FROM chats WHERE chat_id = ?").get(chatId) as { test_ref: string | null } | undefined;
+  if (row?.test_ref) return row.test_ref;
+  // 10 characters a-z0-9: short enough for a Telegram /start parameter, impossible to guess.
+  const ref = randomBytes(8).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(10, "0").slice(0, 10);
+  db.prepare("UPDATE chats SET test_ref = ? WHERE chat_id = ?").run(ref, chatId);
+  return ref;
+}
+
+/** Find the chat a test result belongs to: by the personal code, or else by phone number. */
+export function findChatForResult(ref?: string, phone?: string): { chatId: string; by: "ref" | "phone" } | undefined {
+  if (ref) {
+    const r = db.prepare("SELECT chat_id FROM chats WHERE test_ref = ?").get(ref.trim().toLowerCase()) as
+      | { chat_id: string }
+      | undefined;
+    if (r) return { chatId: r.chat_id, by: "ref" };
+  }
+  let d = (phone ?? "").replace(/\D/g, "");
+  if (d.length === 11 && d.startsWith("8")) d = `7${d.slice(1)}`; // 8 707 ... -> 7 707 ...
+  if (d.length === 10 && d.startsWith("7")) d = `7${d}`; // 707 ... without the country code
+  if (d.length < 10) return undefined;
+  const r = db.prepare("SELECT chat_id FROM chats WHERE chat_id IN (?, ?)").get(`${d}@c.us`, `${d}@s.whatsapp.net`) as
+    | { chat_id: string }
+    | undefined;
+  return r ? { chatId: r.chat_id, by: "phone" } : undefined;
 }
 
 /** Start the bot's memory over for this chat (the message log is kept). */
