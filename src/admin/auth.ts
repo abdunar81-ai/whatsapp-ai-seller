@@ -3,7 +3,9 @@ import type { NextFunction, Request, Response } from "express";
 import { config } from "../config.js";
 
 const COOKIE = "admin_session";
-const TTL_MS = 7 * 24 * 3600 * 1000;
+// 90 days, renewed on every visit: someone using the panel stays logged in.
+const TTL_MS = 90 * 24 * 3600 * 1000;
+const RENEW_AFTER_MS = 24 * 3600 * 1000; // reissue the cookie at most once a day
 const secret = config.SESSION_SECRET || randomBytes(32).toString("hex"); // random = log out on restart
 
 const sign = (value: string) => createHmac("sha256", secret).update(value).digest("hex");
@@ -23,12 +25,26 @@ function readCookie(req: Request): string | undefined {
   return undefined;
 }
 
-export function isAuthed(req: Request): boolean {
+/** When the session expires, or undefined when not logged in. */
+function sessionExpiry(req: Request): number | undefined {
   const token = readCookie(req);
-  if (!token) return false;
+  if (!token) return undefined;
   const [expires, sig] = token.split(".");
-  if (!expires || !sig || Number(expires) < Date.now()) return false;
-  return safeEqual(sig, sign(expires));
+  if (!expires || !sig || Number(expires) < Date.now()) return undefined;
+  return safeEqual(sig, sign(expires)) ? Number(expires) : undefined;
+}
+
+export function isAuthed(req: Request): boolean {
+  return sessionExpiry(req) !== undefined;
+}
+
+function setSessionCookie(req: Request, res: Response): void {
+  const expires = String(Date.now() + TTL_MS);
+  res.setHeader(
+    "Set-Cookie",
+    `${COOKIE}=${expires}.${sign(expires)}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${TTL_MS / 1000}` +
+      (req.secure ? "; Secure" : ""),
+  );
 }
 
 // Simple brute-force brake: per-IP failures within 15 minutes.
@@ -49,12 +65,7 @@ export function login(req: Request, res: Response): void {
     return;
   }
   failures.delete(ip);
-  const expires = String(Date.now() + TTL_MS);
-  res.setHeader(
-    "Set-Cookie",
-    `${COOKIE}=${expires}.${sign(expires)}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${TTL_MS / 1000}` +
-      (req.secure ? "; Secure" : ""),
-  );
+  setSessionCookie(req, res);
   res.json({ ok: true });
 }
 
@@ -64,6 +75,10 @@ export function logout(_req: Request, res: Response): void {
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  if (isAuthed(req)) return next();
+  const expiry = sessionExpiry(req);
+  if (expiry !== undefined) {
+    if (expiry - Date.now() < TTL_MS - RENEW_AFTER_MS) setSessionCookie(req, res);
+    return next();
+  }
   res.status(401).json({ error: "Требуется вход" });
 }

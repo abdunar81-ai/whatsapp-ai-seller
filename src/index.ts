@@ -2,11 +2,11 @@ import "./logs.js";
 import express from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "./config.js";
-import { replyToCustomer } from "./ai/seller.js";
+import { HANDOFF_REPLY, replyToCustomer, type Turn } from "./ai/seller.js";
 import { BaileysClient } from "./whatsapp/baileys.js";
 import { WahaClient } from "./whatsapp/waha.js";
 import type { IncomingMessage, WhatsAppClient } from "./whatsapp/types.js";
-import { getChat, logMessage, recentHistory, unansweredChats } from "./store/chats.js";
+import { getChat, logMessage, markFollowUp, quietTestChats, recentHistory, unansweredChats } from "./store/chats.js";
 import { getSettings } from "./store/settings.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
 import { getLead } from "./store/leads.js";
@@ -364,11 +364,94 @@ async function catchUp(): Promise<void> {
   }
 }
 
+// Test reminders: students get a test link that "expires in 10 hours" and often never come back with
+// the result. If a student stays quiet after the link, the bot writes twice (the wording is in the
+// script's reminder section): about 7 hours later "have you finished the test?", and if there is
+// still no result a day after that, "why did you stop?". A student quiet for over a day who never got
+// reminder 1 (e.g. from before this feature) gets only reminder 2. Never at night, at most twice.
+const HOUR = 60 * 60 * 1000;
+const FIRST_AFTER = 7 * HOUR; // 1: did you finish? (before the link "expires" at 10 h)
+const SECOND_AFTER = 24 * HOUR; // 2: why did you stop?
+const GIVE_UP_AFTER = 14 * 24 * HOUR; // quiet longer than this: leave them alone
+const QUIET_FROM = 22; // local time (TZ_OFFSET_HOURS): no reminders 22:00–09:00
+const QUIET_UNTIL = 9;
+
+function isQuietHours(): boolean {
+  const hour = new Date(Date.now() + config.TZ_OFFSET_HOURS * HOUR).getUTCHours();
+  return hour >= QUIET_FROM || hour < QUIET_UNTIL;
+}
+
+/** Find the next reminder this chat is due for, or undefined. */
+function dueFollowUp(c: { followup_count: number; last_at: string }): 1 | 2 | undefined {
+  const silent = Date.now() - Date.parse(c.last_at);
+  if (silent >= GIVE_UP_AFTER || c.followup_count >= 2) return undefined;
+  if (silent >= SECOND_AFTER) return 2;
+  if (silent >= FIRST_AFTER && c.followup_count === 0) return 1;
+  return undefined;
+}
+
+async function followUps(): Promise<void> {
+  if (!getSettings().botEnabled || isQuietHours()) return;
+  if ((await wa.getStatus().catch(() => undefined))?.status !== "CONNECTED") return;
+  const since = new Date(Date.now() - GIVE_UP_AFTER).toISOString();
+  for (const c of quietTestChats(since)) {
+    const n = dueFollowUp(c);
+    if (!n || replyTimers.has(c.chat_id) || queues.has(c.chat_id)) continue;
+    if (await isStaffChat(c.chat_id)) continue;
+    if (!(await botMayReply(c.chat_id))) continue;
+    void runInChatQueue(c.chat_id, () => sendFollowUp(c.chat_id, n, c.name ?? undefined));
+    // One reminder per run (every 5 minutes): a burst of messages to many numbers can get the
+    // WhatsApp number flagged as spam.
+    return;
+  }
+}
+
+async function sendFollowUp(chatId: string, n: number, senderName?: string): Promise<void> {
+  // Check again inside the queue: the student may have just written.
+  const c = quietTestChats("").find((q) => q.chat_id === chatId);
+  if (!c || dueFollowUp(c) !== n || !(await botMayReply(chatId))) return;
+  markFollowUp(chatId, n); // before sending: a failure must not turn into repeated reminders
+  const hours = Math.round((Date.now() - Date.parse(c.last_at)) / HOUR);
+  const history: Turn[] = recentHistory(chatId, MAX_HISTORY).map((m) => ({
+    role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
+    text: m.text,
+    image: m.media ?? undefined,
+  }));
+  history.push({
+    role: "user",
+    text:
+      `(Automatic note, not from the customer: the customer got the test link and has not written for ${hours} hours, ` +
+      `and hasn't sent a test result. Write reminder ${n} from the script's reminder section ` +
+      `("Тест аяқталмаса — еске салу"), adapted to this customer. Reply in the language the customer wrote in before.)`,
+  });
+  try {
+    const text = await replyToCustomer(
+      {
+        chatId,
+        senderName,
+        notifyHuman,
+        askManager: askManagerFor(chatId, senderName),
+        sendFile: (item, caption) => sendLibraryFile(chatId, item, caption),
+      },
+      history,
+    );
+    if (!text || text === HANDOFF_REPLY) return void console.warn(`[follow-up] no reminder written for ${chatId}`);
+    await sendWithRetry(chatId, text);
+    logMessage(chatId, "out", text);
+    console.log(`[follow-up] reminder ${n} sent to ${chatId} after ${hours}h of silence`);
+  } catch (err) {
+    console.error(`[follow-up] reminder ${n} to ${chatId} failed`, err);
+  }
+}
+
 startDailyBackups();
 mountAdmin(app, wa, notifyHuman);
 await wa.start(enqueue);
 setTimeout(() => {
-  const run = () => catchUp().catch((err) => console.error("[catch-up] failed", err));
+  const run = () => {
+    catchUp().catch((err) => console.error("[catch-up] failed", err));
+    followUps().catch((err) => console.error("[follow-up] failed", err));
+  };
   void run();
   setInterval(run, CATCH_UP_EVERY_MS);
 }, 30_000);

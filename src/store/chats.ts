@@ -12,6 +12,8 @@ export interface ChatRow {
   paused_reason: PauseReason | null;
   paused_at: string | null;
   handoff_at: string | null;
+  followup_count: number;
+  followup_at: string | null;
   created_at: string;
   last_message_at: string | null;
 }
@@ -85,9 +87,38 @@ export function unansweredChats(since: string): { chat_id: string; name: string 
     .all(since) as { chat_id: string; name: string | null; last_id: number; last_at: string }[];
 }
 
+/**
+ * Students who got the test link (lead stage test_sent, no result yet) and went quiet: the latest
+ * message is ours (bot or manager) and was sent after `since`. Fewer than 2 reminders sent so far.
+ */
+export function quietTestChats(since: string): {
+  chat_id: string;
+  name: string | null;
+  followup_count: number;
+  last_at: string;
+}[] {
+  return db
+    .prepare(
+      `SELECT c.chat_id, c.name, c.followup_count, m.created_at AS last_at
+       FROM chats c
+       JOIN leads l ON l.chat_id = c.chat_id
+       JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE chat_id = c.chat_id)
+       WHERE l.stage = 'test_sent'
+         AND COALESCE(json_extract(l.data, '$.testResult'), '') = ''
+         AND m.direction != 'in'
+         AND m.created_at > ? AND m.created_at >= COALESCE(c.history_from, '')
+         AND c.followup_count < 2`,
+    )
+    .all(since) as { chat_id: string; name: string | null; followup_count: number; last_at: string }[];
+}
+
+export function markFollowUp(chatId: string, count: number): void {
+  db.prepare("UPDATE chats SET followup_count = ?, followup_at = ? WHERE chat_id = ?").run(count, now(), chatId);
+}
+
 /** Start the bot's memory over for this chat (the message log is kept). */
 export function resetHistory(chatId: string): void {
-  db.prepare("UPDATE chats SET history_from = ? WHERE chat_id = ?").run(now(), chatId);
+  db.prepare("UPDATE chats SET history_from = ?, followup_count = 0, followup_at = NULL WHERE chat_id = ?").run(now(), chatId);
 }
 
 /** The most recent messages the bot should remember, oldest first. */
