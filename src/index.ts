@@ -56,16 +56,19 @@ function rememberSent(chatId: string, text: string): void {
   list.push({ text: norm(text), at: Date.now() });
   sentTexts.set(chatId, list);
 }
+let lastSentAt = 0; // when the number last sent anything: the next customer waits a moment after it
 {
   const send = wa.sendText.bind(wa);
   wa.sendText = async (chatId, text) => {
     rememberSent(chatId, text);
     await send(chatId, text);
+    lastSentAt = Date.now();
   };
   const sendFile = wa.sendFile.bind(wa);
   wa.sendFile = async (chatId, file, caption) => {
     rememberSent(chatId, caption ?? "");
     await sendFile(chatId, file, caption);
+    lastSentAt = Date.now();
   };
 }
 // Kept for the whole window (not removed on the first match): a duplicate echo is still an echo.
@@ -196,6 +199,42 @@ function runInChatQueue(chatId: string, job: () => Promise<void>): Promise<void>
   return tracked;
 }
 
+// One customer at a time on the whole number: the bot answers one person, then the next.
+// Writing to many chats at the same moment looks like a spam bot to WhatsApp and can get the
+// number banned. Customers wait their turn in order; after anything was sent there is a short,
+// random pause before the next one, like a person moving between chats. A reply that hangs
+// (the AI or WhatsApp not answering) must not hold everyone up: after TURN_MAX_MS the next one goes.
+const TURN_GAP_MS = { min: 3000, max: 7000 };
+const TURN_MAX_MS = 4 * 60 * 1000;
+// A chat waits for its turn outside its own queue, so its new messages are still saved meanwhile;
+// the reply, when the turn comes, reads them all. One place in line per chat.
+let turn: Promise<void> = Promise.resolve();
+const waitingChats = new Set<string>();
+
+function oneCustomerAtATime(chatId: string, job: () => Promise<void>): Promise<void> {
+  if (waitingChats.has(chatId)) return Promise.resolve(); // already in line: that turn answers everything
+  const before = turn;
+  let release!: () => void;
+  turn = new Promise<void>((r) => (release = r));
+  waitingChats.add(chatId);
+  if (waitingChats.size > 1) console.log(`[turn] ${chatId} waits; ${waitingChats.size - 1} ahead`);
+  return before.then(async () => {
+    waitingChats.delete(chatId);
+    const gap = TURN_GAP_MS.min + Math.random() * (TURN_GAP_MS.max - TURN_GAP_MS.min);
+    await sleep(Math.max(0, lastSentAt + gap - Date.now()));
+    const stuck = setTimeout(() => {
+      console.warn(`[turn] ${chatId} has taken ${TURN_MAX_MS / 60_000} min; letting the next customer go`);
+      release();
+    }, TURN_MAX_MS);
+    try {
+      await job();
+    } finally {
+      clearTimeout(stuck);
+      release();
+    }
+  });
+}
+
 /** The bot answers unless it is switched off, or a manager pressed Pause in this chat. */
 async function botMayReply(chatId: string): Promise<boolean> {
   return getSettings().botEnabled && !getChat(chatId)?.paused;
@@ -290,7 +329,7 @@ function scheduleReply(chatId: string, senderName?: string, delay = REPLY_DELAY_
     chatId,
     setTimeout(() => {
       replyTimers.delete(chatId);
-      void runInChatQueue(chatId, () => reply(chatId, senderName));
+      void oneCustomerAtATime(chatId, () => runInChatQueue(chatId, () => reply(chatId, senderName)));
     }, delay),
   );
 }
@@ -367,7 +406,7 @@ async function catchUp(): Promise<void> {
   const since = new Date(Date.now() - CATCH_UP_WINDOW_MS).toISOString();
   const settled = new Date(Date.now() - 60_000).toISOString(); // leave fresh messages to the normal flow
   for (const c of unansweredChats(since)) {
-    if (c.last_at > settled || replyTimers.has(c.chat_id) || queues.has(c.chat_id)) continue;
+    if (c.last_at > settled || replyTimers.has(c.chat_id) || queues.has(c.chat_id) || waitingChats.has(c.chat_id)) continue;
     if ((failures.get(c.chat_id) ?? 0) >= MAX_ATTEMPTS) continue; // the manager was told
     if (await isStaffChat(c.chat_id)) continue;
     if (!(await botMayReply(c.chat_id))) continue;
@@ -408,10 +447,10 @@ async function followUps(): Promise<void> {
   const since = new Date(Date.now() - GIVE_UP_AFTER).toISOString();
   for (const c of quietTestChats(since)) {
     const n = dueFollowUp(c);
-    if (!n || replyTimers.has(c.chat_id) || queues.has(c.chat_id)) continue;
+    if (!n || replyTimers.has(c.chat_id) || queues.has(c.chat_id) || waitingChats.has(c.chat_id)) continue;
     if (await isStaffChat(c.chat_id)) continue;
     if (!(await botMayReply(c.chat_id))) continue;
-    void runInChatQueue(c.chat_id, () => sendFollowUp(c.chat_id, n, c.name ?? undefined));
+    void oneCustomerAtATime(c.chat_id, () => runInChatQueue(c.chat_id, () => sendFollowUp(c.chat_id, n, c.name ?? undefined)));
     // One reminder per run (every 5 minutes): a burst of messages to many numbers can get the
     // WhatsApp number flagged as spam.
     return;
