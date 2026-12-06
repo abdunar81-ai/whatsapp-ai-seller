@@ -230,3 +230,8 @@ details summary { cursor: pointer; margin: 8px 0; }
 }
 .cal-stages .funnel-row.zero { color: var(--muted); }
 .cal-stages .funnel-row.zero .funnel-bar { visibility: hidden; }
+/* Two tabs on the calendar's right side */
+.seg { display: flex; gap: 2px; padding: 3px; background: var(--line); border-radius: 9px; margin: 4px 0 6px; }
+.seg button { flex: 1; border: 0; background: transparent; padding: 7px 10px; border-radius: 7px; font: inherit; color: var(--muted); cursor: pointer; }
+.seg button[aria-selected="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.seg button:focus-visible { outline: 2px solid var(--accent-2); }

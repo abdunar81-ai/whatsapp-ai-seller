@@ -389,6 +389,7 @@ const dmy = (d) => d.split("-").reverse().join(".");
 let calMonth = null; // "YYYY-MM"
 let calData = null;
 let calSelected = null;
+let calSide = "stats"; // the right side's tab: the day's statistics or its clients; kept from day to day
 
 // The day's test and activity counts on the right, line by line (a line shows only when not zero).
 const CAL_LINES = [
@@ -491,9 +492,16 @@ async function loadCalDay(day) {
     box.innerHTML = `
       <h3>${dmy(day)}</h3>
       <p class="muted">${people.length ? `Писали: <b>${people.length}</b>, из них новых: <b>${fresh}</b>` : "В этот день никто не писал."}</p>
-      ${statuses ? `<h4 class="cal-sub">Тест и активность</h4><div class="cal-stages">${statuses}</div>` : ""}
-      ${stages ? `<h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>` : ""}
-      ${people.length ? `<h4 class="cal-sub">Кто писал</h4>` : ""}
+      <div class="seg" role="tablist">
+        <button role="tab" data-side="stats" aria-selected="${calSide === "stats"}">Статистика</button>
+        <button role="tab" data-side="people" aria-selected="${calSide === "people"}">Клиенты (${people.length})</button>
+      </div>
+      <div data-side-panel="stats" ${calSide === "stats" ? "" : "hidden"}>
+        <h4 class="cal-sub">Тест и активность</h4><div class="cal-stages">${statuses}</div>
+        <h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>
+      </div>
+      <div data-side-panel="people" ${calSide === "people" ? "" : "hidden"}>
+      ${people.length ? "" : '<p class="muted">В этот день никто не писал.</p>'}
       <ul class="cal-people">
         ${people
           .map(
@@ -510,7 +518,8 @@ async function loadCalDay(day) {
             </li>`,
           )
           .join("")}
-      </ul>`;
+      </ul>
+      </div>`;
   } catch (err) {
     box.innerHTML = `<p class="error">${esc(err.message)}</p>`;
   }
@@ -541,6 +550,13 @@ $("#cal-grid").addEventListener("click", (e) => {
   if (matchMedia("(max-width: 1000px)").matches) $("#cal-day").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 $("#cal-day").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-side]");
+  if (tab) {
+    calSide = tab.dataset.side;
+    document.querySelectorAll("#cal-day [data-side]").forEach((b) => b.setAttribute("aria-selected", String(b === tab)));
+    document.querySelectorAll("#cal-day [data-side-panel]").forEach((p) => (p.hidden = p.dataset.sidePanel !== calSide));
+    return;
+  }
   const a = e.target.closest("a[data-chat]");
   if (!a) return;
   e.preventDefault();
