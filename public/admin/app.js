@@ -398,7 +398,20 @@ let calMonth = null; // "YYYY-MM"
 let calData = null;
 let calSelected = null;
 
-$("#cal-legend").innerHTML = CAL_GROUPS.map((g) => `<span class="nowrap"><span class="sw cal-${g.key}"></span> ${g.label}</span>`).join(" ");
+// What each day counts, line by line (a line shows only when it is not zero). Same colours on the right.
+const sumStages = (d, group) => CAL_GROUPS.find((g) => g.key === group).stages.reduce((a, s) => a + (d.stages[s] ?? 0), 0);
+const CAL_LINES = [
+  { key: "once", color: "once", short: "1 сообщ.", full: "Написали только один раз", n: (d) => d.once },
+  { key: "waiting", color: "test", short: "Нет рез.", full: "Получили тест, результата нет", n: (d) => d.test.waiting },
+  { key: "auto", color: "auto", short: "Авто", full: "Результат пришёл сам с теста", n: (d) => d.test.auto },
+  { key: "self", color: "self", short: "Прислали", full: "Результат прислали сами (скрин/текст)", n: (d) => d.test.self },
+  { key: "hot", color: "hot", short: "Горячие", full: "Менеджер / готов оплатить / родители", n: (d) => sumStages(d, "hot") },
+  { key: "paid", color: "paid", short: "Оплачено", full: "Оплачено", n: (d) => sumStages(d, "paid") },
+  { key: "lost", color: "lost", short: "Отказ", full: "Не интересно", n: (d) => sumStages(d, "lost") },
+];
+const TEST_TAGS = { auto: "Результат: авто", self: "Результат: прислали", waiting: "Тест без результата" };
+
+$("#cal-legend").innerHTML = CAL_LINES.map((l) => `<span class="nowrap"><span class="sw cal-${l.color}"></span> ${l.full}</span>`).join(" ");
 
 function shiftMonth(m, by) {
   const [y, mo] = m.split("-").map(Number);
@@ -420,15 +433,17 @@ function renderCalendar() {
     const day = `${month}-${String(i + 1).padStart(2, "0")}`;
     const d = byDay.get(day);
     const future = day > today;
-    const bar = d
-      ? `<div class="cal-bar">${CAL_GROUPS.map((g) => {
-          const n = g.stages.reduce((a, s) => a + (d.stages[s] ?? 0), 0);
-          return n ? `<span class="cal-${g.key}" style="flex:${n}" title="${g.label}: ${n}"></span>` : "";
+    const lines = d
+      ? `<div class="cal-lines">${CAL_LINES.map((l) => {
+          const n = l.n(d);
+          return n
+            ? `<span class="cal-line" title="${l.full}: ${n}"><i class="cal-dot cal-${l.color}"></i><span class="cal-lbl">${l.short}</span><b>${n}</b></span>`
+            : "";
         }).join("")}</div>`
       : "";
     return `<button class="cal-cell${d ? " has" : ""}${day === today ? " today" : ""}${day === calSelected ? " selected" : ""}" data-day="${day}" ${future ? "disabled" : ""}>
       <span class="cal-date">${i + 1}</span>
-      ${d ? `<span class="cal-n">${d.conversations}</span><span class="cal-new">${d.newChats ? `+${d.newChats} новых` : ""}</span>${bar}` : ""}
+      ${d ? `<span class="cal-top"><span class="cal-n">${d.conversations}</span><span class="cal-new">${d.newChats ? `+${d.newChats} новых` : ""}</span></span>${lines}` : ""}
     </button>`;
   }).join("");
   $("#cal-grid").innerHTML = head + blanks + cells;
@@ -457,11 +472,26 @@ async function loadCalDay(day) {
           <span class="n">${counts[s]}</span></div>`,
       )
       .join("");
+    const day1 = {
+      stages: counts,
+      once: people.filter((p) => p.once).length,
+      test: { auto: 0, self: 0, waiting: 0 },
+    };
+    for (const p of people) if (p.test) day1.test[p.test] += 1;
+    const lineMax = Math.max(1, ...CAL_LINES.map((l) => l.n(day1)));
+    const statuses = CAL_LINES.filter((l) => !["hot", "paid", "lost"].includes(l.key) && l.n(day1))
+      .map(
+        (l) => `<div class="funnel-row"><span>${l.full}</span>
+          <div class="funnel-track"><div class="funnel-bar cal-${l.color}" style="width:${(l.n(day1) / lineMax) * 100}%"></div></div>
+          <span class="n">${l.n(day1)}</span></div>`,
+      )
+      .join("");
     const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     const fresh = people.filter((p) => p.isNew).length;
     box.innerHTML = `
       <h3>${dmy(day)}</h3>
       <p class="muted">${people.length ? `Писали: <b>${people.length}</b>, из них новых: <b>${fresh}</b>` : "В этот день никто не писал."}</p>
+      ${statuses ? `<h4 class="cal-sub">Тест и активность</h4><div class="cal-stages">${statuses}</div>` : ""}
       ${stages ? `<h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>` : ""}
       ${people.length ? `<h4 class="cal-sub">Кто писал</h4>` : ""}
       <ul class="cal-people">
@@ -473,7 +503,10 @@ async function loadCalDay(day) {
               <div class="row wrap-tight"><span class="muted small">${esc(phone(p.chatId))}</span>
                 ${p.isNew ? '<span class="tag hot">новый</span>' : ""}
                 <span class="tag ${HOT.has(p.stage) ? "hot" : ""}">${esc(stageLabel(p.stage))}</span>
+                ${p.once ? '<span class="tag">1 сообщение</span>' : ""}
+                ${p.test ? `<span class="tag cal-tag-${p.test}">${TEST_TAGS[p.test]}</span>` : ""}
                 <span class="muted small">${p.messages} сообщ.</span></div>
+              ${p.testResult ? `<div class="muted small">📊 ${esc(p.testResult)}</div>` : ""}
             </li>`,
           )
           .join("")}
