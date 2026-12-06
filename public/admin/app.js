@@ -132,8 +132,8 @@ $("#logout").addEventListener("click", async () => {
 // ---------- routing ----------
 // URLs: /admin/overview, /admin/chats, /admin/chats/<chat id>, /admin/leads?stage=<stage>,
 //       /admin/tuning, /admin/whatsapp, /admin/server
-const TABS = ["overview", "chats", "leads", "questions", "tuning", "whatsapp", "server"];
-const TAB_TITLES = { overview: "Обзор", chats: "Чаты", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
+const TABS = ["overview", "calendar", "chats", "leads", "questions", "tuning", "whatsapp", "server"];
+const TAB_TITLES = { overview: "Обзор", calendar: "Календарь", chats: "Чаты", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
 const BASE = "/admin";
 let currentTab = "overview";
 const loaders = {};
@@ -147,6 +147,7 @@ function parseRoute() {
     tab,
     chatId: tab === "chats" && parts[1] ? decodeURIComponent(parts[1]) : null,
     questionId: tab === "questions" && parts[1] ? Number(parts[1]) : null,
+    calDay: tab === "calendar" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : null,
     stage: new URLSearchParams(location.search).get("stage") ?? "",
   };
 }
@@ -174,6 +175,8 @@ function applyRoute() {
     loaders.chats();
   } else if (r.tab === "questions") {
     loaders.questions(r.questionId);
+  } else if (r.tab === "calendar") {
+    loaders.calendar(r.calDay);
   } else if (r.tab === "leads") {
     $("#lead-filter").value = r.stage;
     loaders.leads();
@@ -377,6 +380,125 @@ async function openChat(id, keepScroll = false) {
     }
   };
 }
+
+// ---------- calendar ----------
+// URL: /admin/calendar/<YYYY-MM-DD> opens that day (and its month).
+const CAL_GROUPS = [
+  { key: "early", label: "Новые / выявление", stages: ["none", "new", "qualifying"] },
+  { key: "test", label: "Тест", stages: ["test_sent"] },
+  { key: "talk", label: "Презентация / цена", stages: ["presented", "price_sent"] },
+  { key: "hot", label: "Менеджер / готов / родители", stages: ["handed_over", "ready_to_pay", "parent_call"] },
+  { key: "paid", label: "Оплачено", stages: ["paid"] },
+  { key: "lost", label: "Не интересно", stages: ["not_interested"] },
+];
+const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const stageLabel = (s) => (s === "none" ? "Без заявки" : (STAGE_LABELS[s] ?? s));
+const dmy = (d) => d.split("-").reverse().join(".");
+let calMonth = null; // "YYYY-MM"
+let calData = null;
+let calSelected = null;
+
+$("#cal-legend").innerHTML = CAL_GROUPS.map((g) => `<span class="nowrap"><span class="sw cal-${g.key}"></span> ${g.label}</span>`).join(" ");
+
+function shiftMonth(m, by) {
+  const [y, mo] = m.split("-").map(Number);
+  const d = new Date(Date.UTC(y, mo - 1 + by, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function renderCalendar() {
+  const { month, today, days } = calData;
+  const [y, mo] = month.split("-").map(Number);
+  $("#cal-title").textContent = `${MONTHS[mo - 1]} ${y}`;
+  const byDay = new Map(days.map((d) => [d.day, d]));
+  const first = new Date(Date.UTC(y, mo - 1, 1));
+  const lead = (first.getUTCDay() + 6) % 7; // Monday first
+  const count = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const head = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((d) => `<div class="cal-head">${d}</div>`).join("");
+  const blanks = '<div class="cal-cell empty"></div>'.repeat(lead);
+  const cells = Array.from({ length: count }, (_, i) => {
+    const day = `${month}-${String(i + 1).padStart(2, "0")}`;
+    const d = byDay.get(day);
+    const future = day > today;
+    const bar = d
+      ? `<div class="cal-bar">${CAL_GROUPS.map((g) => {
+          const n = g.stages.reduce((a, s) => a + (d.stages[s] ?? 0), 0);
+          return n ? `<span class="cal-${g.key}" style="flex:${n}" title="${g.label}: ${n}"></span>` : "";
+        }).join("")}</div>`
+      : "";
+    return `<button class="cal-cell${d ? " has" : ""}${day === today ? " today" : ""}${day === calSelected ? " selected" : ""}" data-day="${day}" ${future ? "disabled" : ""}>
+      <span class="cal-date">${i + 1}</span>
+      ${d ? `<span class="cal-n">${d.conversations}</span><span class="cal-new">${d.newChats ? `+${d.newChats} новых` : ""}</span>${bar}` : ""}
+    </button>`;
+  }).join("");
+  $("#cal-grid").innerHTML = head + blanks + cells;
+  const total = days.reduce((a, d) => a + d.conversations, 0);
+  const fresh = days.reduce((a, d) => a + d.newChats, 0);
+  $("#cal-total").textContent = `За месяц: ${num(total)} разговоров по дням, ${num(fresh)} новых людей.`;
+}
+
+async function loadCalDay(day) {
+  calSelected = day;
+  document.querySelectorAll(".cal-cell").forEach((c) => c.classList.toggle("selected", c.dataset.day === day));
+  const box = $("#cal-day");
+  if (!day) return void (box.innerHTML = '<p class="muted">Выберите день, чтобы увидеть, кто писал.</p>');
+  box.innerHTML = '<p class="muted">Загрузка…</p>';
+  try {
+    const people = await api(`calendar/${day}`);
+    const counts = {};
+    for (const p of people) counts[p.stage] = (counts[p.stage] ?? 0) + 1;
+    const summary = [...Object.keys(STAGE_LABELS), "none"]
+      .filter((s) => counts[s])
+      .map((s) => `<span class="tag ${HOT.has(s) ? "hot" : ""}">${esc(stageLabel(s))}: ${counts[s]}</span>`)
+      .join(" ");
+    const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    box.innerHTML = `
+      <h3>${dmy(day)}: ${people.length} ${people.length === 1 ? "человек" : "человек(а)"} писали, новых — ${people.filter((p) => p.isNew).length}</h3>
+      <div class="row wrap">${summary}</div>
+      <div class="table-wrap"><table>
+        <tr><th>Имя</th><th>Телефон</th><th></th><th>Этап сейчас</th><th>Сообщений</th><th>Время</th></tr>
+        ${people
+          .map(
+            (p) => `<tr>
+              <td><a href="${BASE}/chats/${chatPath(p.chatId)}" data-chat="${esc(p.chatId)}">${esc(p.name || "—")}</a></td>
+              <td>${esc(phone(p.chatId))}</td>
+              <td>${p.isNew ? '<span class="tag hot">новый</span>' : ""}</td>
+              <td><span class="tag ${HOT.has(p.stage) ? "hot" : ""}">${esc(stageLabel(p.stage))}</span></td>
+              <td>${p.messages}</td>
+              <td>${hhmm(p.firstAt)}${p.firstAt !== p.lastAt ? `–${hhmm(p.lastAt)}` : ""}</td>
+            </tr>`,
+          )
+          .join("") || '<tr><td colspan="6" class="muted">В этот день никто не писал.</td></tr>'}
+      </table></div>`;
+  } catch (err) {
+    box.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  }
+}
+
+async function showCalMonth(month) {
+  calData = await api(`calendar${month ? `?month=${month}` : ""}`);
+  calMonth = calData.month;
+  renderCalendar();
+}
+
+loaders.calendar = async (day) => {
+  const month = day ? day.slice(0, 7) : calMonth;
+  if (!calData || month !== calMonth || !day) await showCalMonth(month);
+  await loadCalDay(day ?? (calSelected?.startsWith(calMonth) ? calSelected : calData.today.startsWith(calMonth) ? calData.today : null));
+};
+$("#cal-prev").addEventListener("click", () => showCalMonth(shiftMonth(calMonth, -1)).then(() => loadCalDay(null)));
+$("#cal-next").addEventListener("click", () => showCalMonth(shiftMonth(calMonth, 1)).then(() => loadCalDay(null)));
+$("#cal-today").addEventListener("click", () => navigate(`calendar/${calData?.today ?? ""}`));
+$("#cal-grid").addEventListener("click", (e) => {
+  const cell = e.target.closest(".cal-cell[data-day]");
+  if (cell && !cell.disabled) navigate(`calendar/${cell.dataset.day}`);
+});
+$("#cal-day").addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-chat]");
+  if (!a) return;
+  e.preventDefault();
+  navigate(`chats/${chatPath(a.dataset.chat)}`);
+});
 
 // ---------- leads ----------
 let leads = [];

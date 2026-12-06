@@ -35,6 +35,7 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="overview" class="active">Обзор</button>
+      <button data-tab="calendar">Календарь</button>
       <button data-tab="chats">Чаты</button>
       <button data-tab="leads">Заявки</button>
       <button data-tab="questions">Вопросы <span id="q-badge" class="badge hidden"></span></button>
@@ -63,6 +64,25 @@
           <div id="costs" class="grid three"></div>
           <p class="muted small">Оценка по количеству токенов и указанным ценам.</p>
         </div>
+      </section>
+
+      <!-- Календарь -->
+      <section data-panel="calendar" class="hidden">
+        <div class="card">
+          <div class="row between">
+            <div class="row">
+              <button class="btn ghost" id="cal-prev" aria-label="Предыдущий месяц">‹</button>
+              <h3 id="cal-title" class="cal-title"></h3>
+              <button class="btn ghost" id="cal-next" aria-label="Следующий месяц">›</button>
+            </div>
+            <button class="btn" id="cal-today">Сегодня</button>
+          </div>
+          <div class="legend" id="cal-legend"></div>
+          <div class="cal-grid" id="cal-grid"></div>
+          <p class="muted small" id="cal-total"></p>
+          <p class="muted small">В каждом дне: сколько людей написали, сколько из них новых и на каком этапе их заявки сейчас (цветная полоска). Нажмите на день — список людей. Этап — текущий: история смены этапов по датам не хранится.</p>
+        </div>
+        <div class="card" id="cal-day"></div>
       </section>
 
       <!-- Чаты -->

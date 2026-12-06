@@ -34,6 +34,7 @@ import { voiceEnabled } from "../ai/transcribe.js";
 import { readMedia } from "../media.js";
 import { addToLibrary, deleteLibrary, listLibrary, updateLibrary } from "../store/library.js";
 import { login, logout, requireAuth, isAuthed } from "./auth.js";
+import { calendarDay, calendarMonth } from "./calendar.js";
 
 const startedAt = Date.now();
 
@@ -123,7 +124,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   app.use("/admin/api", api);
 
   // Panel pages: /admin/chats, /admin/chats/<id>, /admin/leads?stage=..., etc. all load the same app.
-  const PAGES = /^\/admin(\/(overview|chats|leads|questions|tuning|whatsapp|server)(\/[^/]*)?)?\/?$/;
+  const PAGES = /^\/admin(\/(overview|calendar|chats|leads|questions|tuning|whatsapp|server)(\/[^/]*)?)?\/?$/;
   app.get(PAGES, (_req, res) => res.sendFile("index.html", { root: "public/admin" }));
 
   api.post("/login", login);
@@ -133,6 +134,10 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
 
   // --- overview ---
   api.get("/stats", h(() => stats()));
+
+  // --- calendar: conversations and lead stages per day ---
+  api.get("/calendar", h((req) => calendarMonth(req.query.month ? String(req.query.month) : undefined)));
+  api.get("/calendar/:day", h((req) => calendarDay(String(req.params.day))));
 
   // --- conversations ---
   api.get("/chats", h(() => listChats()));
