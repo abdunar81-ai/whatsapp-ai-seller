@@ -383,14 +383,6 @@ async function openChat(id, keepScroll = false) {
 
 // ---------- calendar ----------
 // URL: /admin/calendar/<YYYY-MM-DD> opens that day (and its month).
-const CAL_GROUPS = [
-  { key: "early", label: "Новые / выявление", stages: ["none", "new", "qualifying"] },
-  { key: "test", label: "Тест", stages: ["test_sent"] },
-  { key: "talk", label: "Презентация / цена", stages: ["presented", "price_sent"] },
-  { key: "hot", label: "Менеджер / готов / родители", stages: ["handed_over", "ready_to_pay", "parent_call"] },
-  { key: "paid", label: "Оплачено", stages: ["paid"] },
-  { key: "lost", label: "Не интересно", stages: ["not_interested"] },
-];
 const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
 const stageLabel = (s) => (s === "none" ? "Без заявки" : (STAGE_LABELS[s] ?? s));
 const dmy = (d) => d.split("-").reverse().join(".");
@@ -398,20 +390,34 @@ let calMonth = null; // "YYYY-MM"
 let calData = null;
 let calSelected = null;
 
-// What each day counts, line by line (a line shows only when it is not zero). Same colours on the right.
-const sumStages = (d, group) => CAL_GROUPS.find((g) => g.key === group).stages.reduce((a, s) => a + (d.stages[s] ?? 0), 0);
+// The day's test and activity counts on the right, line by line (a line shows only when not zero).
 const CAL_LINES = [
-  { key: "once", color: "once", short: "1 сообщ.", full: "Написали только один раз", n: (d) => d.once },
-  { key: "waiting", color: "test", short: "Нет рез.", full: "Получили тест, результата нет", n: (d) => d.test.waiting },
-  { key: "auto", color: "auto", short: "Авто", full: "Результат пришёл сам с теста", n: (d) => d.test.auto },
-  { key: "self", color: "self", short: "Прислали", full: "Результат прислали сами (скрин/текст)", n: (d) => d.test.self },
-  { key: "hot", color: "hot", short: "Горячие", full: "Менеджер / готов оплатить / родители", n: (d) => sumStages(d, "hot") },
-  { key: "paid", color: "paid", short: "Оплачено", full: "Оплачено", n: (d) => sumStages(d, "paid") },
-  { key: "lost", color: "lost", short: "Отказ", full: "Не интересно", n: (d) => sumStages(d, "lost") },
+  { key: "once", label: "Написали только один раз", n: (d) => d.once },
+  { key: "test", label: "Получили тест, результата нет", n: (d) => d.test.waiting },
+  { key: "auto", label: "Результат пришёл сам с теста", n: (d) => d.test.auto },
+  { key: "self", label: "Результат прислали сами (скрин/текст)", n: (d) => d.test.self },
 ];
 const TEST_TAGS = { auto: "Результат: авто", self: "Результат: прислали", waiting: "Тест без результата" };
 
-$("#cal-legend").innerHTML = CAL_LINES.map((l) => `<span class="nowrap"><span class="sw cal-${l.color}"></span> ${l.full}</span>`).join(" ");
+// Each stage its own colour: the day's bar in the calendar and the stage bars on the right.
+const STAGE_COLORS = {
+  none: "#cbd5e1",
+  new: "#94a3b8",
+  qualifying: "#64748b",
+  test_sent: "#0ea5e9",
+  presented: "#a78bfa",
+  price_sent: "#7c3aed",
+  handed_over: "#f59e0b",
+  ready_to_pay: "#ea580c",
+  parent_call: "#f472b6",
+  paid: "#16a34a",
+  not_interested: "#dc2626",
+};
+const STAGE_ORDER = ["none", ...Object.keys(STAGE_LABELS)];
+
+$("#cal-legend").innerHTML = STAGE_ORDER.map(
+  (s) => `<span class="nowrap"><span class="sw" style="background:${STAGE_COLORS[s]}"></span> ${esc(stageLabel(s))}</span>`,
+).join(" ");
 
 function shiftMonth(m, by) {
   const [y, mo] = m.split("-").map(Number);
@@ -433,17 +439,14 @@ function renderCalendar() {
     const day = `${month}-${String(i + 1).padStart(2, "0")}`;
     const d = byDay.get(day);
     const future = day > today;
-    const lines = d
-      ? `<div class="cal-lines">${CAL_LINES.map((l) => {
-          const n = l.n(d);
-          return n
-            ? `<span class="cal-line" title="${l.full}: ${n}"><i class="cal-dot cal-${l.color}"></i><span class="cal-lbl">${l.short}</span><b>${n}</b></span>`
-            : "";
-        }).join("")}</div>`
+    const bar = d
+      ? `<div class="cal-bar">${STAGE_ORDER.map((s) =>
+          d.stages[s] ? `<span style="flex:${d.stages[s]};background:${STAGE_COLORS[s]}" title="${esc(stageLabel(s))}: ${d.stages[s]}"></span>` : "",
+        ).join("")}</div>`
       : "";
     return `<button class="cal-cell${d ? " has" : ""}${day === today ? " today" : ""}${day === calSelected ? " selected" : ""}" data-day="${day}" ${future ? "disabled" : ""}>
       <span class="cal-date">${i + 1}</span>
-      ${d ? `<span class="cal-top"><span class="cal-n">${d.conversations}</span><span class="cal-new">${d.newChats ? `+${d.newChats} новых` : ""}</span></span>${lines}` : ""}
+      ${d ? `<span class="cal-top"><span class="cal-n">${d.conversations}</span><span class="cal-new">${d.newChats ? `+${d.newChats} новых` : ""}</span></span>${bar}` : ""}
     </button>`;
   }).join("");
   $("#cal-grid").innerHTML = head + blanks + cells;
@@ -463,13 +466,10 @@ async function loadCalDay(day) {
     const counts = {};
     for (const p of people) counts[p.stage] = (counts[p.stage] ?? 0) + 1;
     const max = Math.max(1, ...Object.values(counts));
-    const groupOf = (s) => CAL_GROUPS.find((g) => g.stages.includes(s))?.key ?? "early";
-    const stages = [...Object.keys(STAGE_LABELS), "none"]
-      .filter((s) => counts[s])
-      .map(
-        (s) => `<div class="funnel-row"><span>${esc(stageLabel(s))}</span>
-          <div class="funnel-track"><div class="funnel-bar cal-${groupOf(s)}" style="width:${(counts[s] / max) * 100}%"></div></div>
-          <span class="n">${counts[s]}</span></div>`,
+    const stages = STAGE_ORDER.map(
+        (s) => `<div class="funnel-row${counts[s] ? "" : " zero"}"><span>${esc(stageLabel(s))}</span>
+          <div class="funnel-track"><div class="funnel-bar" style="background:${STAGE_COLORS[s]};width:${((counts[s] ?? 0) / max) * 100}%"></div></div>
+          <span class="n">${counts[s] ?? 0}</span></div>`,
       )
       .join("");
     const day1 = {
@@ -479,10 +479,10 @@ async function loadCalDay(day) {
     };
     for (const p of people) if (p.test) day1.test[p.test] += 1;
     const lineMax = Math.max(1, ...CAL_LINES.map((l) => l.n(day1)));
-    const statuses = CAL_LINES.filter((l) => !["hot", "paid", "lost"].includes(l.key) && l.n(day1))
-      .map(
-        (l) => `<div class="funnel-row"><span>${l.full}</span>
-          <div class="funnel-track"><div class="funnel-bar cal-${l.color}" style="width:${(l.n(day1) / lineMax) * 100}%"></div></div>
+    // Every status and stage, zeros too (greyed), so days compare line for line.
+    const statuses = CAL_LINES.map(
+        (l) => `<div class="funnel-row${l.n(day1) ? "" : " zero"}"><span>${l.label}</span>
+          <div class="funnel-track"><div class="funnel-bar cal-${l.key}" style="width:${(l.n(day1) / lineMax) * 100}%"></div></div>
           <span class="n">${l.n(day1)}</span></div>`,
       )
       .join("");

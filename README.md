@@ -24,7 +24,7 @@ WhatsApp customer ──► WhatsApp connector (Baileys or WAHA) ──► Expre
 `https://glucose.kzboard.online/admin` (set `DOMAIN`, `ADMIN_PASSWORD` and `SESSION_SECRET` in `.env`):
 
 - **Overview** – messages, conversations, leads, funnel by stage, Claude cost (today / 7 / 30 days), 14-day chart.
-- **Calendar** – a month view: per day, how many people wrote (and how many were new), then line by line: wrote only once, got the test with no result, result came from the test page by itself, result sent by the student (screenshot/text), hot (manager / ready to pay / parent call), paid, not interested. A day opens its counts, the leads' stages and the list of who wrote with a link to the chat. Everything is as it is now (stage changes are not kept with dates).
+- **Calendar** – a month view: per day, how many people wrote, how many were new, and a bar of their leads' stages (each stage its own colour). A day opens, on the right, every count even when zero — wrote only once; got the test with no result; result came from the test page by itself; result sent by the student (screenshot/text) — every stage, and who wrote, with tags and a link to the chat. Everything is as it is now (stage changes are not kept with dates).
 - **Chats** – every conversation; take over a chat (pauses the bot there), write as the manager, reset the bot's memory.
   - The bot never goes quiet by itself. When a customer sends "+" (or asks for a person), the manager gets one alert and the bot keeps answering. Messages a manager sends from the phone or the panel go into the history, and the bot keeps replying after them.
   - Only the panel's Pause button stops the bot in a chat; a customer writing in a paused chat triggers an alert to the manager (at most every 15 minutes).
