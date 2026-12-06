@@ -489,13 +489,16 @@ async function showCalMonth(month) {
   renderCalendar();
 }
 
+// Today by default: the calendar opens on it, and coming back to this month selects it again.
+const defaultDay = () => (calData.today.startsWith(calMonth) ? calData.today : null);
 loaders.calendar = async (day) => {
   const month = day ? day.slice(0, 7) : calMonth;
   if (!calData || month !== calMonth || !day) await showCalMonth(month);
-  await loadCalDay(day ?? (calSelected?.startsWith(calMonth) ? calSelected : calData.today.startsWith(calMonth) ? calData.today : null));
+  await loadCalDay(day ?? (calSelected?.startsWith(calMonth) ? calSelected : defaultDay()));
 };
-$("#cal-prev").addEventListener("click", () => showCalMonth(shiftMonth(calMonth, -1)).then(() => loadCalDay(null)));
-$("#cal-next").addEventListener("click", () => showCalMonth(shiftMonth(calMonth, 1)).then(() => loadCalDay(null)));
+const goMonth = (by) => showCalMonth(shiftMonth(calMonth, by)).then(() => loadCalDay(defaultDay()));
+$("#cal-prev").addEventListener("click", () => goMonth(-1));
+$("#cal-next").addEventListener("click", () => goMonth(1));
 $("#cal-today").addEventListener("click", () => navigate(`calendar/${calData?.today ?? ""}`));
 $("#cal-grid").addEventListener("click", (e) => {
   const cell = e.target.closest(".cal-cell[data-day]");
