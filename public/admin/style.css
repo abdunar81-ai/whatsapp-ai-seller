@@ -209,3 +209,16 @@ details summary { cursor: pointer; margin: 8px 0; }
 }
 #cal-legend { flex-wrap: wrap; margin-top: 8px; }
 .nowrap { white-space: nowrap; }
+/* Calendar on the left, the chosen day's leads on the right; stacked on narrow screens. */
+.cal-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
+.cal-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+@media (max-width: 1000px) {
+  .cal-layout { grid-template-columns: 1fr; }
+  .cal-side { position: static; max-height: none; }
+}
+.cal-sub { margin: 14px 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.cal-stages .funnel-row { grid-template-columns: 150px 1fr 28px; }
+.cal-people { list-style: none; margin: 0; padding: 0; }
+.cal-people li { padding: 8px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.cal-people a { font-weight: 600; color: var(--text); }
+.row.wrap-tight { flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-start; }

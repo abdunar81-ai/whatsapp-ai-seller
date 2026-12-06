@@ -447,29 +447,37 @@ async function loadCalDay(day) {
     const people = await api(`calendar/${day}`);
     const counts = {};
     for (const p of people) counts[p.stage] = (counts[p.stage] ?? 0) + 1;
-    const summary = [...Object.keys(STAGE_LABELS), "none"]
+    const max = Math.max(1, ...Object.values(counts));
+    const groupOf = (s) => CAL_GROUPS.find((g) => g.stages.includes(s))?.key ?? "early";
+    const stages = [...Object.keys(STAGE_LABELS), "none"]
       .filter((s) => counts[s])
-      .map((s) => `<span class="tag ${HOT.has(s) ? "hot" : ""}">${esc(stageLabel(s))}: ${counts[s]}</span>`)
-      .join(" ");
+      .map(
+        (s) => `<div class="funnel-row"><span>${esc(stageLabel(s))}</span>
+          <div class="funnel-track"><div class="funnel-bar cal-${groupOf(s)}" style="width:${(counts[s] / max) * 100}%"></div></div>
+          <span class="n">${counts[s]}</span></div>`,
+      )
+      .join("");
     const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    const fresh = people.filter((p) => p.isNew).length;
     box.innerHTML = `
-      <h3>${dmy(day)}: ${people.length} ${people.length === 1 ? "человек" : "человек(а)"} писали, новых — ${people.filter((p) => p.isNew).length}</h3>
-      <div class="row wrap">${summary}</div>
-      <div class="table-wrap"><table>
-        <tr><th>Имя</th><th>Телефон</th><th></th><th>Этап сейчас</th><th>Сообщений</th><th>Время</th></tr>
+      <h3>${dmy(day)}</h3>
+      <p class="muted">${people.length ? `Писали: <b>${people.length}</b>, из них новых: <b>${fresh}</b>` : "В этот день никто не писал."}</p>
+      ${stages ? `<h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>` : ""}
+      ${people.length ? `<h4 class="cal-sub">Кто писал</h4>` : ""}
+      <ul class="cal-people">
         ${people
           .map(
-            (p) => `<tr>
-              <td><a href="${BASE}/chats/${chatPath(p.chatId)}" data-chat="${esc(p.chatId)}">${esc(p.name || "—")}</a></td>
-              <td>${esc(phone(p.chatId))}</td>
-              <td>${p.isNew ? '<span class="tag hot">новый</span>' : ""}</td>
-              <td><span class="tag ${HOT.has(p.stage) ? "hot" : ""}">${esc(stageLabel(p.stage))}</span></td>
-              <td>${p.messages}</td>
-              <td>${hhmm(p.firstAt)}${p.firstAt !== p.lastAt ? `–${hhmm(p.lastAt)}` : ""}</td>
-            </tr>`,
+            (p) => `<li>
+              <div class="row between"><a href="${BASE}/chats/${chatPath(p.chatId)}" data-chat="${esc(p.chatId)}">${esc(p.name || "—")}</a>
+                <span class="muted small">${hhmm(p.firstAt)}${p.firstAt !== p.lastAt ? `–${hhmm(p.lastAt)}` : ""}</span></div>
+              <div class="row wrap-tight"><span class="muted small">${esc(phone(p.chatId))}</span>
+                ${p.isNew ? '<span class="tag hot">новый</span>' : ""}
+                <span class="tag ${HOT.has(p.stage) ? "hot" : ""}">${esc(stageLabel(p.stage))}</span>
+                <span class="muted small">${p.messages} сообщ.</span></div>
+            </li>`,
           )
-          .join("") || '<tr><td colspan="6" class="muted">В этот день никто не писал.</td></tr>'}
-      </table></div>`;
+          .join("")}
+      </ul>`;
   } catch (err) {
     box.innerHTML = `<p class="error">${esc(err.message)}</p>`;
   }
@@ -491,7 +499,10 @@ $("#cal-next").addEventListener("click", () => showCalMonth(shiftMonth(calMonth,
 $("#cal-today").addEventListener("click", () => navigate(`calendar/${calData?.today ?? ""}`));
 $("#cal-grid").addEventListener("click", (e) => {
   const cell = e.target.closest(".cal-cell[data-day]");
-  if (cell && !cell.disabled) navigate(`calendar/${cell.dataset.day}`);
+  if (!cell || cell.disabled) return;
+  navigate(`calendar/${cell.dataset.day}`);
+  // On a small screen the day's list is under the calendar: bring it into view.
+  if (matchMedia("(max-width: 1000px)").matches) $("#cal-day").scrollIntoView({ behavior: "smooth", block: "start" });
 });
 $("#cal-day").addEventListener("click", (e) => {
   const a = e.target.closest("a[data-chat]");
