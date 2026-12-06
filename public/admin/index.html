@@ -76,16 +76,28 @@
               <h3 id="cal-title" class="cal-title"></h3>
               <button class="btn ghost" id="cal-next" aria-label="Следующий месяц">›</button>
             </div>
-            <button class="btn" id="cal-today">Сегодня</button>
+            <div class="row">
+              <button class="btn ghost cal-info" id="cal-info" aria-label="Что означают цвета" title="Что означают цвета">i</button>
+              <button class="btn" id="cal-today">Сегодня</button>
+            </div>
           </div>
-          <div class="legend" id="cal-legend"></div>
           <div class="cal-grid" id="cal-grid"></div>
           <p class="muted small" id="cal-total"></p>
-          <p class="muted small">В каждом дне: сколько людей написали, сколько из них новых и полоска их этапов (цвета — выше). Нажмите на день: справа две вкладки — «Статистика» (тест и этапы) и «Клиенты» (кто писал). Этап — текущий: история смены этапов по датам не хранится.</p>
         </div>
         <div class="cal-split" id="cal-split" role="separator" aria-orientation="vertical" aria-label="Ширина календаря" tabindex="0" title="Потяните, чтобы изменить ширину. Двойной клик — как было"></div>
         <div class="card cal-side" id="cal-day"></div>
         </div>
+        <dialog id="cal-legend-dialog" class="dialog" aria-labelledby="cal-legend-title">
+          <div class="row between">
+            <h3 id="cal-legend-title">Что означают цвета</h3>
+            <button class="btn ghost" id="cal-legend-close" aria-label="Закрыть">✕</button>
+          </div>
+          <p class="muted small">В каждом дне: сколько людей написали, сколько из них новых и полоска их этапов. Нажмите на день: справа две вкладки — «Статистика» и «Клиенты». Этап — текущий: история смены этапов по датам не хранится.</p>
+          <h4 class="cal-sub">Этапы заявок (полоска в дне и справа)</h4>
+          <ul class="cal-legend-list" id="cal-legend"></ul>
+          <h4 class="cal-sub">Тест и активность (справа)</h4>
+          <ul class="cal-legend-list" id="cal-legend-test"></ul>
+        </dialog>
       </section>
 
       <!-- Чаты -->

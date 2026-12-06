@@ -408,9 +408,23 @@ const STAGE_COLORS = {
 };
 const STAGE_ORDER = ["none", ...Object.keys(STAGE_LABELS)];
 
-$("#cal-legend").innerHTML = STAGE_ORDER.map(
-  (s) => `<span class="nowrap"><span class="sw" style="background:${STAGE_COLORS[s]}"></span> ${esc(stageLabel(s))}</span>`,
-).join(" ");
+const legendItem = (color, label, cls = "") =>
+  `<li><span class="sw ${cls}" ${color ? `style="background:${color}"` : ""}></span>${label}</li>`;
+$("#cal-legend").innerHTML = STAGE_ORDER.map((s) => legendItem(STAGE_COLORS[s], esc(stageLabel(s)))).join("");
+$("#cal-legend-test").innerHTML = [
+  ["cal-once", "Написали только один раз"],
+  ["cal-test", "Получили тест, результата нет"],
+  ["cal-auto", "Результат пришёл сам с теста"],
+  ["cal-self", "Результат прислали сами (скрин/текст)"],
+]
+  .map(([cls, label]) => legendItem(null, label, cls))
+  .join("");
+$("#cal-info").addEventListener("click", () => $("#cal-legend-dialog").showModal());
+$("#cal-legend-close").addEventListener("click", () => $("#cal-legend-dialog").close());
+// A click on the dark backdrop (outside the box) closes it too.
+$("#cal-legend-dialog").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
 
 function shiftMonth(m, by) {
   const [y, mo] = m.split("-").map(Number);

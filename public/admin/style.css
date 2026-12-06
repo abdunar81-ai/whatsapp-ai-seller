@@ -202,7 +202,6 @@ details summary { cursor: pointer; margin: 8px 0; }
   .cal-n { font-size: 15px; }
   .cal-new { display: none; }
 }
-#cal-legend { flex-wrap: wrap; margin-top: 8px; }
 .nowrap { white-space: nowrap; }
 /* Calendar on the left, the chosen day's leads on the right; stacked on narrow screens. */
 .cal-layout { --cal-side: 400px; display: grid; grid-template-columns: minmax(0, 1fr) 12px minmax(300px, min(var(--cal-side), calc(100% - 432px))); gap: 2px; align-items: start; }
@@ -248,3 +247,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .cal-row.zero { color: var(--muted); }
 .cal-row.zero b { color: var(--muted); font-weight: 400; }
 .cal-row.zero .funnel-bar { visibility: hidden; }
+/* The "i" button and its dialog explaining the calendar's colours */
+.cal-info { width: 36px; height: 36px; justify-content: center; padding: 0; background: var(--card); font-size: 16px; font-weight: 700; font-style: italic; font-family: Georgia, serif; border-radius: 50%; }
+.dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; background: var(--card); color: var(--text); width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+.dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+.dialog h3 { margin: 0; }
+.cal-legend-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 12px; font-size: 13px; }
+.cal-legend-list li { display: flex; align-items: center; gap: 8px; }
+.cal-legend-list .sw { margin: 0; width: 12px; height: 12px; border-radius: 3px; flex: none; }
