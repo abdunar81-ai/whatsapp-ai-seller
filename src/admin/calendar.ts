@@ -1,5 +1,6 @@
 import { config } from "../config.js";
 import { db } from "../db.js";
+import { knownTags } from "../store/leads.js";
 
 // The panel's Calendar: per day (Kazakhstan time), how many people wrote to the number, how many of
 // them were new, where each of them stands, and how far they got with the test. Everything is as it
@@ -111,6 +112,8 @@ export interface CalendarPerson {
   once: boolean;
   test: TestState;
   testResult: string | null;
+  /** The AI's labels for them ("Другие предметы", "Младший класс"). */
+  tags: string[];
   /** That day: messages from the customer, the bot's replies, a manager's. */
   messages: number;
   bot: number;
@@ -121,7 +124,7 @@ export interface CalendarPerson {
 }
 
 /** Everyone who wrote on `day` (YYYY-MM-DD), the most recent first. */
-export function calendarDay(day: string): { people: CalendarPerson[] } {
+export function calendarDay(day: string): { people: CalendarPerson[]; tags: string[] } {
   if (!DAY.test(day)) throw new Error("Неверная дата");
   const t = tz();
   const rows = db
@@ -158,7 +161,7 @@ export function calendarDay(day: string): { people: CalendarPerson[] } {
     link: number;
   }[];
   const people = rows.map((r) => {
-    const lead = r.data ? (JSON.parse(r.data) as { name?: string; whatsappName?: string; testResult?: string }) : {};
+    const lead = r.data ? (JSON.parse(r.data) as { name?: string; whatsappName?: string; testResult?: string; tags?: string[] }) : {};
     return {
       chatId: r.chat_id,
       name: lead.name || lead.whatsappName || r.chat_name,
@@ -167,6 +170,7 @@ export function calendarDay(day: string): { people: CalendarPerson[] } {
       once: r.ins === 1,
       test: testState(r.auto, lead.testResult ?? null, r.link, r.stage),
       testResult: lead.testResult ?? null,
+      tags: lead.tags ?? [],
       messages: r.messages,
       bot: r.bot,
       manager: r.manager,
@@ -174,5 +178,6 @@ export function calendarDay(day: string): { people: CalendarPerson[] } {
       lastAt: r.last_at,
     };
   });
-  return { people };
+  // Every label in use, so the panel lists them all, zeros included.
+  return { people, tags: knownTags().map((t) => t.tag) };
 }

@@ -315,6 +315,7 @@ async function openChat(id, keepScroll = false) {
         lead.targetScore && `🎯 ${lead.targetScore}`,
         lead.parentPhone && `📞 ${lead.parentPhone}`,
         lead.paymentPreference && `💳 ${lead.paymentPreference}`,
+        ...(lead.tags ?? []).map((t) => `🏷 ${t}`),
       ].filter(Boolean)
     : [];
   view.innerHTML = `
@@ -390,6 +391,8 @@ let calData = null;
 let calSelected = null;
 let calSide = "stats"; // the right side's tab: the day's statistics or its clients; kept from day to day
 
+/** The AI's labels for a lead, as chips. */
+const labelTags = (tags) => (tags ?? []).map((t) => `<span class="tag label">🏷 ${esc(t)}</span>`).join("");
 const TEST_TAGS = { auto: "Результат: авто", self: "Результат: прислали", waiting: "Тест без результата" };
 
 // Each stage its own colour: the day's bar in the calendar and the stage bars on the right.
@@ -469,7 +472,7 @@ async function loadCalDay(day) {
   if (!day) return void (box.innerHTML = '<p class="muted">Выберите день, чтобы увидеть, кто писал.</p>');
   box.innerHTML = '<p class="muted">Загрузка…</p>';
   try {
-    const { people } = await api(`calendar/${day}`);
+    const { people, tags } = await api(`calendar/${day}`);
     // Every status and stage, zeros too (greyed), so days compare line for line. Each row: how many
     // people, and their messages that day (client + bot + manager; the split in the tooltip).
     const stats = (list) => ({
@@ -499,6 +502,12 @@ async function loadCalDay(day) {
     const stages = rows(
       STAGE_ORDER.map((s) => ({ label: esc(stageLabel(s)), color: STAGE_COLORS[s], st: stats(people.filter((p) => p.stage === s)) })),
     );
+    // The AI's labels: every one in use (zeros greyed), the day's most common first.
+    const labels = rows(
+      tags
+        .map((t) => ({ label: esc(t), cls: "cal-label", st: stats(people.filter((p) => p.tags.includes(t))) }))
+        .sort((a, b) => b.st.n - a.st.n),
+    );
     const total = stats(people);
     const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     box.innerHTML = `
@@ -510,6 +519,8 @@ async function loadCalDay(day) {
         <p class="muted small">Сообщений за день у этих людей: <b>${total.client + total.bot + total.manager}</b> (клиенты ${total.client} · бот ${total.bot} · менеджер ${total.manager})</p>
         <h4 class="cal-sub">Тест и активность</h4><div class="cal-stages">${statuses}</div>
         <h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>
+        <h4 class="cal-sub">Метки ИИ</h4>
+        ${tags.length ? `<div class="cal-stages">${labels}</div>` : '<p class="muted small">ИИ ещё не поставил ни одной метки.</p>'}
       </div>
       <div data-side-panel="people" ${calSide === "people" ? "" : "hidden"}>
       ${people.length ? "" : '<p class="muted">В этот день никто не писал.</p>'}
@@ -524,6 +535,7 @@ async function loadCalDay(day) {
                 <span class="tag ${HOT.has(p.stage) ? "hot" : ""}">${esc(stageLabel(p.stage))}</span>
                 ${p.once ? '<span class="tag">1 сообщение</span>' : ""}
                 ${p.test ? `<span class="tag cal-tag-${p.test}">${TEST_TAGS[p.test]}</span>` : ""}
+                ${labelTags(p.tags)}
                 </div>
               <div class="cal-msgs small">Сообщения за день: <span>клиент <b>${p.messages}</b></span> · <span>бот <b>${p.bot}</b></span> · <span>менеджер <b>${p.manager}</b></span></div>
               ${p.testResult ? `<div class="muted small">📊 ${esc(p.testResult)}</div>` : ""}
@@ -630,23 +642,33 @@ $("#lead-filter").addEventListener("change", () => {
   renderLeads();
 });
 
+$("#lead-tag-filter").addEventListener("change", () => renderLeads());
+
 function renderLeads() {
   const f = $("#lead-filter").value;
-  const rows = leads.filter((l) => !f || l.stage === f);
+  const tagSel = $("#lead-tag-filter");
+  const tag = tagSel.value;
+  const counts = new Map();
+  for (const l of leads) for (const t of l.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1);
+  tagSel.innerHTML = `<option value="">Все метки</option>${[...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([t, n]) => `<option value="${esc(t)}" ${t === tag ? "selected" : ""}>${esc(t)} (${n})</option>`)
+    .join("")}`;
+  const rows = leads.filter((l) => (!f || l.stage === f) && (!tag || (l.tags ?? []).includes(tag)));
   const stageSelect = (l) =>
     `<select data-lead="${esc(l.chatId)}">${Object.entries(STAGE_LABELS)
       .map(([k, v]) => `<option value="${k}" ${k === l.stage ? "selected" : ""}>${v}</option>`)
       .join("")}</select>`;
   $("#leads-table").innerHTML = `
-    <tr><th>Имя</th><th>Телефон</th><th>Класс</th><th>Предметы</th><th>Специальность</th><th>Цель (балл)</th><th>Телефон родителя</th><th>Оплата</th><th>Этап</th><th>Обновлено</th></tr>
+    <tr><th>Имя</th><th>Телефон</th><th>Класс</th><th>Предметы</th><th>Специальность</th><th>Цель (балл)</th><th>Телефон родителя</th><th>Оплата</th><th>Метки ИИ</th><th>Этап</th><th>Обновлено</th></tr>
     ${rows
       .map(
         (l) => `<tr>
           <td>${esc(l.name || l.whatsappName || "—")}</td><td>${esc(phone(l.chatId))}</td><td>${esc(l.grade)}</td>
           <td>${esc(l.subjects)}</td><td>${esc(l.specialty)}</td><td>${esc(l.targetScore)}</td>
-          <td>${esc(l.parentPhone)}</td><td>${esc(l.paymentPreference)}</td><td>${stageSelect(l)}</td><td>${time(l.updatedAt)}</td></tr>`,
+          <td>${esc(l.parentPhone)}</td><td>${esc(l.paymentPreference)}</td><td><div class="row wrap-tight">${labelTags(l.tags)}</div></td><td>${stageSelect(l)}</td><td>${time(l.updatedAt)}</td></tr>`,
       )
-      .join("") || '<tr><td colspan="10" class="muted">Пока нет заявок.</td></tr>'}`;
+      .join("") || '<tr><td colspan="11" class="muted">Пока нет заявок.</td></tr>'}`;
 }
 $("#leads-table").addEventListener("change", async (e) => {
   const id = e.target.dataset?.lead;

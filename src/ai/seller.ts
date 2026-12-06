@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod/v4";
-import { LEAD_STAGES, getLead, upsertLead } from "../store/leads.js";
+import { LEAD_STAGES, getLead, knownTags, upsertLead } from "../store/leads.js";
 import { getSettings, readScript } from "../store/settings.js";
 import { knowledgeText } from "../store/questions.js";
 import { recordUsage } from "../store/usage.js";
@@ -47,6 +47,7 @@ How you work:
 - Messages starting with 🎤 are voice notes, transcribed and then corrected automatically; a few words may still be wrong, so read them for meaning, and if one is unclear, ask the customer to repeat or write it.
 - If someone sincerely asks whether they're talking to a bot, say honestly that you are GLUCOSE's AI assistant and a manager can join the chat.
 - Call save_lead whenever you learn something new about the customer (name, grade, subjects, test result, target score, how they prepare now, preferred format, parent's phone) and when the conversation reaches a new stage. Don't mention that you're saving anything.${payment}
+- Labels (save_lead tags): when the customer says something the managers would want to filter by, add a short Russian label of 1–4 words for it, e.g. "Другие предметы" (asks about subjects GLUCOSE doesn't teach), "Младший класс" (grade 9 or lower), "Родитель пишет", "Уже учится в GLUCOSE", "Нужен офлайн", "Дорого". Not for things that already have a field or stage (name, grade number, subjects, test result). Reuse a label from the list in the customer's latest message exactly, letter for letter, when it fits; make a new one only for something new. Remove a label with removeTags when it stops being true.
 - Every turn must end with a message to the customer, even after calling tools.
 - Images and files: you can send the ones listed in <files> with send_file. Send one when the script says to (e.g. "[сурет: name]" or "send the … image"), or when the customer asks for something a file shows. Call send_file before writing your message; the file arrives first, then your text, so don't describe what's in it at length. Don't send the same file twice in a conversation unless the customer asks, and never make up file names.
 
@@ -110,6 +111,11 @@ function buildTools(ctx: SellerContext) {
         paymentPreference: z.string().optional().describe("Full payment or installments (and months)"),
         notes: z.string().optional(),
         stage: z.enum(LEAD_STAGES).optional(),
+        tags: z
+          .array(z.string().max(40))
+          .optional()
+          .describe("Labels to add: short Russian, 1–4 words, e.g. 'Другие предметы', 'Младший класс'. Reuse existing labels exactly. Earlier labels are kept."),
+        removeTags: z.array(z.string()).optional().describe("Labels of this customer that are no longer true"),
       }),
       run: async (fields) => {
         if (ctx.dryRun) return "saved";
@@ -230,6 +236,24 @@ export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Prom
     const blocks: Anthropic.Beta.BetaContentBlockParam[] =
       typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...(last.content ?? [])];
     last.content = [...blocks, { type: "text", text: "(The customer writes in Kazakh: reply in Kazakh.)" }];
+  }
+
+  // Labels: kept out of the system prompt (it would change with every new label and break caching).
+  if (turns.at(-1)!.role === "user") {
+    const own = ctx.dryRun ? [] : (getLead(ctx.chatId)?.tags ?? []);
+    const all = knownTags().slice(0, 60).map((t) => t.tag);
+    const last = messages.at(-1)!;
+    const blocks: Anthropic.Beta.BetaContentBlockParam[] =
+      typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...(last.content ?? [])];
+    last.content = [
+      ...blocks,
+      {
+        type: "text",
+        text:
+          `(CRM, not from the customer. This customer's labels: ${own.length ? own.join(", ") : "none"}. ` +
+          `Labels in use: ${all.length ? all.join(", ") : "none yet"}.)`,
+      },
+    ];
   }
 
   // Haiku has no server-side fallback (a fallbacks list is rejected), so only send it for Sonnet/Opus.

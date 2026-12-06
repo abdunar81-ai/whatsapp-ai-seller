@@ -27,6 +27,24 @@ export interface LeadData {
   parentPhone?: string;
   paymentPreference?: string;
   notes?: string;
+  /** Short labels the AI gives from what the customer said ("Другие предметы", "Младший класс"). */
+  tags?: string[];
+}
+
+/** One spelling per label: trimmed, single spaces, first letter capital, at most 40 characters. */
+export function normalizeTag(tag: string): string {
+  const t = tag.replace(/\s+/g, " ").trim().slice(0, 40);
+  return t ? t[0]!.toLocaleUpperCase("ru") + t.slice(1) : "";
+}
+
+/** Labels already in use, the most common first: the AI reuses them instead of making near-duplicates. */
+export function knownTags(): { tag: string; n: number }[] {
+  return db
+    .prepare(
+      `SELECT j.value AS tag, COUNT(*) AS n FROM leads, json_each(leads.data, '$.tags') j
+       GROUP BY j.value ORDER BY n DESC, tag`,
+    )
+    .all() as { tag: string; n: number }[];
 }
 
 export interface Lead extends LeadData {
@@ -60,10 +78,17 @@ export function getLead(chatId: string): Lead | undefined {
 /** Merge new fields into the chat's lead; returns the lead before and after. */
 export function upsertLead(
   chatId: string,
-  fields: LeadData & { stage?: LeadStage },
+  fields: LeadData & { stage?: LeadStage; removeTags?: string[] },
 ): { before?: Lead; after: Lead } {
   const before = getLead(chatId);
-  const { stage, ...rest } = fields;
+  const { stage, tags: addTags, removeTags, ...rest } = fields;
+  // Labels are added to the ones already there (never replaced wholesale), and only named ones go.
+  const drop = new Set((removeTags ?? []).map((t) => normalizeTag(t).toLocaleLowerCase("ru")));
+  const tags: string[] = [];
+  for (const t of [...(before?.tags ?? []), ...(addTags ?? [])].map(normalizeTag)) {
+    const key = t.toLocaleLowerCase("ru");
+    if (t && !drop.has(key) && !tags.some((x) => x.toLocaleLowerCase("ru") === key)) tags.push(t);
+  }
   const defined = Object.fromEntries(
     Object.entries(rest).filter(([, v]) => v !== undefined && v !== ""),
   ) as LeadData;
@@ -71,6 +96,7 @@ export function upsertLead(
   const after: Lead = {
     ...before,
     ...defined,
+    ...(tags.length || before?.tags ? { tags } : {}),
     chatId,
     stage: stage ?? before?.stage ?? "new",
     createdAt: before?.createdAt ?? t,

@@ -255,3 +255,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .cal-legend-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 12px; font-size: 13px; }
 .cal-legend-list li { display: flex; align-items: center; gap: 8px; }
 .cal-legend-list .sw { margin: 0; width: 12px; height: 12px; border-radius: 3px; flex: none; }
+
+/* The AI's labels */
+.tag.label { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #6d28d9; }
+.funnel-bar.cal-label { background: #8b5cf6; }
