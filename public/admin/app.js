@@ -463,7 +463,7 @@ async function loadCalDay(day) {
   if (!day) return void (box.innerHTML = '<p class="muted">Выберите день, чтобы увидеть, кто писал.</p>');
   box.innerHTML = '<p class="muted">Загрузка…</p>';
   try {
-    const people = await api(`calendar/${day}`);
+    const { messages: msgs, people } = await api(`calendar/${day}`);
     const counts = {};
     for (const p of people) counts[p.stage] = (counts[p.stage] ?? 0) + 1;
     const max = Math.max(1, ...Object.values(counts));
@@ -487,6 +487,15 @@ async function loadCalDay(day) {
           <span class="n">${l.n(day1)}</span></div>`,
       )
       .join("");
+    const msgRows = [
+      ["Всего сообщений", msgs.in + msgs.out + msgs.manual],
+      ["От клиентов", msgs.in],
+      ["Ответы бота", msgs.out],
+      ["От менеджера", msgs.manual],
+      ["Результатов теста пришло", msgs.autoResults],
+    ]
+      .map(([label, n]) => `<div class="cal-num${n ? "" : " zero"}"><span>${label}</span><b>${num(n)}</b></div>`)
+      .join("");
     const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     const fresh = people.filter((p) => p.isNew).length;
     box.innerHTML = `
@@ -497,6 +506,7 @@ async function loadCalDay(day) {
         <button role="tab" data-side="people" aria-selected="${calSide === "people"}">Клиенты (${people.length})</button>
       </div>
       <div data-side-panel="stats" ${calSide === "stats" ? "" : "hidden"}>
+        <h4 class="cal-sub">Сообщения за день</h4><div class="cal-nums">${msgRows}</div>
         <h4 class="cal-sub">Тест и активность</h4><div class="cal-stages">${statuses}</div>
         <h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>
       </div>
@@ -513,7 +523,8 @@ async function loadCalDay(day) {
                 <span class="tag ${HOT.has(p.stage) ? "hot" : ""}">${esc(stageLabel(p.stage))}</span>
                 ${p.once ? '<span class="tag">1 сообщение</span>' : ""}
                 ${p.test ? `<span class="tag cal-tag-${p.test}">${TEST_TAGS[p.test]}</span>` : ""}
-                <span class="muted small">${p.messages} сообщ.</span></div>
+                </div>
+              <div class="cal-msgs small">Сообщения за день: <span>клиент <b>${p.messages}</b></span> · <span>бот <b>${p.bot}</b></span> · <span>менеджер <b>${p.manager}</b></span></div>
               ${p.testResult ? `<div class="muted small">📊 ${esc(p.testResult)}</div>` : ""}
             </li>`,
           )

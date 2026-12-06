@@ -235,3 +235,9 @@ details summary { cursor: pointer; margin: 8px 0; }
 .seg button { flex: 1; border: 0; background: transparent; padding: 7px 10px; border-radius: 7px; font: inherit; color: var(--muted); cursor: pointer; }
 .seg button[aria-selected="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 .seg button:focus-visible { outline: 2px solid var(--accent-2); }
+.cal-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; }
+.cal-num { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; color: var(--muted); }
+.cal-num b { font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
+.cal-num.zero b { color: var(--muted); }
+.cal-msgs { color: var(--muted); }
+.cal-msgs b { color: var(--text); font-variant-numeric: tabular-nums; }

@@ -111,34 +111,66 @@ export interface CalendarPerson {
   once: boolean;
   test: TestState;
   testResult: string | null;
-  /** Messages from the customer that day. */
+  /** That day: messages from the customer, the bot's replies, a manager's. */
   messages: number;
+  bot: number;
+  manager: number;
   /** The first and last of them (ISO). */
   firstAt: string;
   lastAt: string;
 }
 
-/** Everyone who wrote on `day` (YYYY-MM-DD), the most recent first. */
-export function calendarDay(day: string): CalendarPerson[] {
+/** Messages of the day on the whole number, by who wrote them. */
+export interface DayMessages {
+  /** From clients (test results from the test pages included). */
+  in: number;
+  /** The bot's replies and reminders. */
+  out: number;
+  /** A manager's, from the panel or the phone. */
+  manual: number;
+  /** Test results that came from the test pages that day. */
+  autoResults: number;
+}
+
+function dayMessages(day: string, t: string): DayMessages {
+  const r = db
+    .prepare(
+      `SELECT COALESCE(SUM(direction = 'in'), 0) AS i, COALESCE(SUM(direction = 'out'), 0) AS o,
+              COALESCE(SUM(direction = 'manual'), 0) AS m,
+              COALESCE(SUM(direction = 'in' AND text LIKE '${AUTO_RESULT}'), 0) AS a
+       FROM messages WHERE date(created_at, ?) = ?`,
+    )
+    .get(t, day) as { i: number; o: number; m: number; a: number };
+  return { in: r.i, out: r.o, manual: r.m, autoResults: r.a };
+}
+
+/** The day's messages, and everyone who wrote on `day` (YYYY-MM-DD), the most recent first. */
+export function calendarDay(day: string): { messages: DayMessages; people: CalendarPerson[] } {
   if (!DAY.test(day)) throw new Error("Неверная дата");
   const t = tz();
   const rows = db
     .prepare(
       `WITH facts AS (${CHAT_FACTS})
-       SELECT m.chat_id, COUNT(*) AS messages, MIN(m.created_at) AS first_at, MAX(m.created_at) AS last_at,
+       SELECT m.chat_id, SUM(m.direction = 'in') AS messages,
+              SUM(m.direction = 'out') AS bot, SUM(m.direction = 'manual') AS manager,
+              MIN(CASE WHEN m.direction = 'in' THEN m.created_at END) AS first_at,
+              MAX(CASE WHEN m.direction = 'in' THEN m.created_at END) AS last_at,
               c.name AS chat_name, date(c.created_at, ?) = ? AS is_new, l.stage, l.data,
               f.ins, f.auto, f.link
        FROM messages m
        JOIN facts f ON f.chat_id = m.chat_id
        LEFT JOIN chats c ON c.chat_id = m.chat_id
        LEFT JOIN leads l ON l.chat_id = m.chat_id
-       WHERE m.direction = 'in' AND date(m.created_at, ?) = ?
+       WHERE date(m.created_at, ?) = ?
        GROUP BY m.chat_id
+       HAVING SUM(m.direction = 'in') > 0
        ORDER BY last_at DESC`,
     )
     .all(t, day, t, day) as {
     chat_id: string;
     messages: number;
+    bot: number;
+    manager: number;
     first_at: string;
     last_at: string;
     chat_name: string | null;
@@ -149,7 +181,7 @@ export function calendarDay(day: string): CalendarPerson[] {
     auto: number;
     link: number;
   }[];
-  return rows.map((r) => {
+  const people = rows.map((r) => {
     const lead = r.data ? (JSON.parse(r.data) as { name?: string; whatsappName?: string; testResult?: string }) : {};
     return {
       chatId: r.chat_id,
@@ -160,8 +192,11 @@ export function calendarDay(day: string): CalendarPerson[] {
       test: testState(r.auto, lead.testResult ?? null, r.link, r.stage),
       testResult: lead.testResult ?? null,
       messages: r.messages,
+      bot: r.bot,
+      manager: r.manager,
       firstAt: r.first_at,
       lastAt: r.last_at,
     };
   });
+  return { messages: dayMessages(day, t), people };
 }
