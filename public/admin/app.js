@@ -385,7 +385,6 @@ async function openChat(id, keepScroll = false) {
 // URL: /admin/calendar/<YYYY-MM-DD> opens that day (and its month).
 const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
 const stageLabel = (s) => (s === "none" ? "Без заявки" : (STAGE_LABELS[s] ?? s));
-const dmy = (d) => d.split("-").reverse().join(".");
 let calMonth = null; // "YYYY-MM"
 let calData = null;
 let calSelected = null;
@@ -488,10 +487,7 @@ async function loadCalDay(day) {
     );
     const total = stats(people);
     const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-    const fresh = people.filter((p) => p.isNew).length;
     box.innerHTML = `
-      <h3>${dmy(day)}</h3>
-      <p class="muted">${people.length ? `Писали: <b>${people.length}</b>, из них новых: <b>${fresh}</b>` : "В этот день никто не писал."}</p>
       <div class="seg" role="tablist">
         <button role="tab" data-side="stats" aria-selected="${calSide === "stats"}">Статистика</button>
         <button role="tab" data-side="people" aria-selected="${calSide === "people"}">Клиенты (${people.length})</button>
