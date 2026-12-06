@@ -391,13 +391,6 @@ let calData = null;
 let calSelected = null;
 let calSide = "stats"; // the right side's tab: the day's statistics or its clients; kept from day to day
 
-// The day's test and activity counts on the right, line by line (a line shows only when not zero).
-const CAL_LINES = [
-  { key: "once", label: "Написали только один раз", n: (d) => d.once },
-  { key: "test", label: "Получили тест, результата нет", n: (d) => d.test.waiting },
-  { key: "auto", label: "Результат пришёл сам с теста", n: (d) => d.test.auto },
-  { key: "self", label: "Результат прислали сами (скрин/текст)", n: (d) => d.test.self },
-];
 const TEST_TAGS = { auto: "Результат: авто", self: "Результат: прислали", waiting: "Тест без результата" };
 
 // Each stage its own colour: the day's bar in the calendar and the stage bars on the right.
@@ -463,39 +456,37 @@ async function loadCalDay(day) {
   if (!day) return void (box.innerHTML = '<p class="muted">Выберите день, чтобы увидеть, кто писал.</p>');
   box.innerHTML = '<p class="muted">Загрузка…</p>';
   try {
-    const { messages: msgs, people } = await api(`calendar/${day}`);
-    const counts = {};
-    for (const p of people) counts[p.stage] = (counts[p.stage] ?? 0) + 1;
-    const max = Math.max(1, ...Object.values(counts));
-    const stages = STAGE_ORDER.map(
-        (s) => `<div class="funnel-row${counts[s] ? "" : " zero"}"><span>${esc(stageLabel(s))}</span>
-          <div class="funnel-track"><div class="funnel-bar" style="background:${STAGE_COLORS[s]};width:${((counts[s] ?? 0) / max) * 100}%"></div></div>
-          <span class="n">${counts[s] ?? 0}</span></div>`,
-      )
-      .join("");
-    const day1 = {
-      stages: counts,
-      once: people.filter((p) => p.once).length,
-      test: { auto: 0, self: 0, waiting: 0 },
+    const { people } = await api(`calendar/${day}`);
+    // Every status and stage, zeros too (greyed), so days compare line for line. Each row: how many
+    // people, and their messages that day (client + bot + manager; the split in the tooltip).
+    const stats = (list) => ({
+      n: list.length,
+      client: list.reduce((a, p) => a + p.messages, 0),
+      bot: list.reduce((a, p) => a + p.bot, 0),
+      manager: list.reduce((a, p) => a + p.manager, 0),
+    });
+    const rows = (items) => {
+      const max = Math.max(1, ...items.map((i) => i.st.n));
+      return `<div class="cal-row head"><span></span><span></span><span>Людей</span><span>Сообщ.</span></div>${items
+        .map(({ label, color, cls, st }) => {
+          const all = st.client + st.bot + st.manager;
+          return `<div class="cal-row${st.n ? "" : " zero"}"><span>${label}</span>
+            <div class="funnel-track"><div class="funnel-bar ${cls ?? ""}" style="${color ? `background:${color};` : ""}width:${(st.n / max) * 100}%"></div></div>
+            <b>${st.n}</b><b title="Клиент ${st.client} · бот ${st.bot} · менеджер ${st.manager}">${all}</b></div>`;
+        })
+        .join("")}`;
     };
-    for (const p of people) if (p.test) day1.test[p.test] += 1;
-    const lineMax = Math.max(1, ...CAL_LINES.map((l) => l.n(day1)));
-    // Every status and stage, zeros too (greyed), so days compare line for line.
-    const statuses = CAL_LINES.map(
-        (l) => `<div class="funnel-row${l.n(day1) ? "" : " zero"}"><span>${l.label}</span>
-          <div class="funnel-track"><div class="funnel-bar cal-${l.key}" style="width:${(l.n(day1) / lineMax) * 100}%"></div></div>
-          <span class="n">${l.n(day1)}</span></div>`,
-      )
-      .join("");
-    const msgRows = [
-      ["Всего сообщений", msgs.in + msgs.out + msgs.manual],
-      ["От клиентов", msgs.in],
-      ["Ответы бота", msgs.out],
-      ["От менеджера", msgs.manual],
-      ["Результатов теста пришло", msgs.autoResults],
-    ]
-      .map(([label, n]) => `<div class="cal-num${n ? "" : " zero"}"><span>${label}</span><b>${num(n)}</b></div>`)
-      .join("");
+    const TEST_ROWS = [
+      { label: "Написали только один раз", cls: "cal-once", has: (p) => p.once },
+      { label: "Получили тест, результата нет", cls: "cal-test", has: (p) => p.test === "waiting" },
+      { label: "Результат пришёл сам с теста", cls: "cal-auto", has: (p) => p.test === "auto" },
+      { label: "Результат прислали сами (скрин/текст)", cls: "cal-self", has: (p) => p.test === "self" },
+    ];
+    const statuses = rows(TEST_ROWS.map((r) => ({ ...r, st: stats(people.filter(r.has)) })));
+    const stages = rows(
+      STAGE_ORDER.map((s) => ({ label: esc(stageLabel(s)), color: STAGE_COLORS[s], st: stats(people.filter((p) => p.stage === s)) })),
+    );
+    const total = stats(people);
     const hhmm = (iso) => new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
     const fresh = people.filter((p) => p.isNew).length;
     box.innerHTML = `
@@ -506,7 +497,7 @@ async function loadCalDay(day) {
         <button role="tab" data-side="people" aria-selected="${calSide === "people"}">Клиенты (${people.length})</button>
       </div>
       <div data-side-panel="stats" ${calSide === "stats" ? "" : "hidden"}>
-        <h4 class="cal-sub">Сообщения за день</h4><div class="cal-nums">${msgRows}</div>
+        <p class="muted small">Сообщений за день у этих людей: <b>${total.client + total.bot + total.manager}</b> (клиенты ${total.client} · бот ${total.bot} · менеджер ${total.manager})</p>
         <h4 class="cal-sub">Тест и активность</h4><div class="cal-stages">${statuses}</div>
         <h4 class="cal-sub">Этапы заявок сейчас</h4><div class="cal-stages">${stages}</div>
       </div>
@@ -573,6 +564,52 @@ $("#cal-day").addEventListener("click", (e) => {
   e.preventDefault();
   navigate(`chats/${chatPath(a.dataset.chat)}`);
 });
+
+// The calendar | day divider: drag it (or use ← →) to set the right side's width; remembered in this
+// browser; a double click goes back to the default.
+{
+  const layout = $(".cal-layout");
+  const split = $("#cal-split");
+  const KEY = "glucose.calSide";
+  const DEFAULT = 400;
+  const clamp = (w) => Math.round(Math.min(Math.max(w, 300), layout.clientWidth - 420));
+  const setWidth = (w, save = true) => {
+    const width = clamp(w);
+    layout.style.setProperty("--cal-side", `${width}px`);
+    split.setAttribute("aria-valuenow", String(width));
+    if (save) localStorage.setItem(KEY, String(width));
+  };
+  const saved = Number(localStorage.getItem(KEY));
+  if (saved) layout.style.setProperty("--cal-side", `${saved}px`);
+  split.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    split.setPointerCapture(e.pointerId);
+    split.classList.add("dragging");
+    document.body.classList.add("resizing");
+    const right = layout.getBoundingClientRect().right;
+    const move = (ev) => setWidth(right - ev.clientX - 6, false);
+    const up = () => {
+      split.removeEventListener("pointermove", move);
+      split.classList.remove("dragging");
+      document.body.classList.remove("resizing");
+      setWidth(parseFloat(getComputedStyle(layout).getPropertyValue("--cal-side")));
+    };
+    split.addEventListener("pointermove", move);
+    split.addEventListener("pointerup", up, { once: true });
+    split.addEventListener("pointercancel", up, { once: true });
+  });
+  split.addEventListener("dblclick", () => {
+    localStorage.removeItem(KEY);
+    layout.style.setProperty("--cal-side", `${DEFAULT}px`);
+  });
+  split.addEventListener("keydown", (e) => {
+    const now = parseFloat(getComputedStyle(layout).getPropertyValue("--cal-side")) || DEFAULT;
+    if (e.key === "ArrowLeft") setWidth(now + 40);
+    else if (e.key === "ArrowRight") setWidth(now - 40);
+    else return;
+    e.preventDefault();
+  });
+}
 
 // ---------- leads ----------
 let leads = [];

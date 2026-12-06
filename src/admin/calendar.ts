@@ -120,32 +120,8 @@ export interface CalendarPerson {
   lastAt: string;
 }
 
-/** Messages of the day on the whole number, by who wrote them. */
-export interface DayMessages {
-  /** From clients (test results from the test pages included). */
-  in: number;
-  /** The bot's replies and reminders. */
-  out: number;
-  /** A manager's, from the panel or the phone. */
-  manual: number;
-  /** Test results that came from the test pages that day. */
-  autoResults: number;
-}
-
-function dayMessages(day: string, t: string): DayMessages {
-  const r = db
-    .prepare(
-      `SELECT COALESCE(SUM(direction = 'in'), 0) AS i, COALESCE(SUM(direction = 'out'), 0) AS o,
-              COALESCE(SUM(direction = 'manual'), 0) AS m,
-              COALESCE(SUM(direction = 'in' AND text LIKE '${AUTO_RESULT}'), 0) AS a
-       FROM messages WHERE date(created_at, ?) = ?`,
-    )
-    .get(t, day) as { i: number; o: number; m: number; a: number };
-  return { in: r.i, out: r.o, manual: r.m, autoResults: r.a };
-}
-
-/** The day's messages, and everyone who wrote on `day` (YYYY-MM-DD), the most recent first. */
-export function calendarDay(day: string): { messages: DayMessages; people: CalendarPerson[] } {
+/** Everyone who wrote on `day` (YYYY-MM-DD), the most recent first. */
+export function calendarDay(day: string): { people: CalendarPerson[] } {
   if (!DAY.test(day)) throw new Error("Неверная дата");
   const t = tz();
   const rows = db
@@ -198,5 +174,5 @@ export function calendarDay(day: string): { messages: DayMessages; people: Calen
       lastAt: r.last_at,
     };
   });
-  return { messages: dayMessages(day, t), people };
+  return { people };
 }
