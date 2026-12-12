@@ -132,8 +132,8 @@ $("#logout").addEventListener("click", async () => {
 // ---------- routing ----------
 // URLs: /admin/overview, /admin/chats, /admin/chats/<chat id>, /admin/leads?stage=<stage>,
 //       /admin/export, /admin/tuning, /admin/whatsapp, /admin/server
-const TABS = ["overview", "export", "calendar", "chats", "leads", "questions", "tuning", "whatsapp", "server"];
-const TAB_TITLES = { overview: "Обзор", export: "Выгрузка", calendar: "Календарь", chats: "Чаты", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
+const TABS = ["overview", "chats", "export", "calendar", "leads", "questions", "tuning", "whatsapp", "server"];
+const TAB_TITLES = { overview: "Обзор", chats: "Чаты", export: "Выгрузка", calendar: "Календарь", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
 const BASE = "/admin";
 let currentTab = "overview";
 const loaders = {};
