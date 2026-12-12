@@ -35,6 +35,7 @@
 
     <nav class="tabs" id="tabs">
       <button data-tab="overview" class="active">Обзор</button>
+      <button data-tab="export">Выгрузка</button>
       <button data-tab="calendar">Календарь</button>
       <button data-tab="chats">Чаты</button>
       <button data-tab="leads">Заявки</button>
@@ -67,6 +68,54 @@
       </section>
 
       <!-- Календарь -->
+      <!-- Выгрузка номеров -->
+      <section data-panel="export" class="hidden">
+        <div class="card">
+          <h3>Выгрузка номеров</h3>
+          <p class="muted small">Выберите, кого включить и какие поля нужны. В таблице ниже именно то, что попадёт в файл.</p>
+          <div class="ex-layout">
+            <div class="ex-box">
+              <div class="ex-title">Кого включить</div>
+              <div class="form">
+                <label>Этап <select id="ex-stage"></select></label>
+                <label>Метка ИИ <select id="ex-tag"></select></label>
+                <label>Фильтр по дате
+                  <select id="ex-datefield">
+                    <option value="first">Первое сообщение</option>
+                    <option value="last">Последнее сообщение</option>
+                    <option value="lead">Заявка обновлена</option>
+                  </select>
+                </label>
+                <div class="ex-dates">
+                  <label>с <input type="date" id="ex-from" /></label>
+                  <label>по <input type="date" id="ex-to" /></label>
+                </div>
+                <label>Поиск <input type="search" id="ex-q" placeholder="Имя или номер…" /></label>
+              </div>
+              <div class="checks ex-checks">
+                <label><input type="checkbox" id="ex-onlyphones" checked /> Только с номером телефона</label>
+                <label><input type="checkbox" id="ex-withparent" /> Есть телефон родителя</label>
+                <label><input type="checkbox" id="ex-withtest" /> Есть результат теста</label>
+              </div>
+              <button class="btn ghost" id="ex-reset" type="button">Сбросить фильтры</button>
+            </div>
+            <div class="ex-box">
+              <div class="row between"><div class="ex-title">Какие поля</div>
+                <div class="row" id="ex-presets"></div></div>
+              <div id="ex-fields"></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row between">
+            <h3>Таблица <span class="muted" id="ex-count"></span></h3>
+            <div class="row" id="ex-downloads"></div>
+          </div>
+          <div class="table-wrap"><table id="ex-table"></table></div>
+          <p class="muted small" id="ex-note"></p>
+        </div>
+      </section>
+
       <section data-panel="calendar" class="hidden">
         <div class="cal-layout">
         <div class="card">

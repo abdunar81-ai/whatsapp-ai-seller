@@ -131,9 +131,9 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- routing ----------
 // URLs: /admin/overview, /admin/chats, /admin/chats/<chat id>, /admin/leads?stage=<stage>,
-//       /admin/tuning, /admin/whatsapp, /admin/server
-const TABS = ["overview", "calendar", "chats", "leads", "questions", "tuning", "whatsapp", "server"];
-const TAB_TITLES = { overview: "Обзор", calendar: "Календарь", chats: "Чаты", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
+//       /admin/export, /admin/tuning, /admin/whatsapp, /admin/server
+const TABS = ["overview", "export", "calendar", "chats", "leads", "questions", "tuning", "whatsapp", "server"];
+const TAB_TITLES = { overview: "Обзор", export: "Выгрузка", calendar: "Календарь", chats: "Чаты", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
 const BASE = "/admin";
 let currentTab = "overview";
 const loaders = {};
@@ -216,6 +216,150 @@ $("#bot-enabled").addEventListener("change", async (e) => {
     e.target.checked = !e.target.checked;
   }
 });
+
+// ---------- export: the numbers as a sheet, and as files ----------
+const EX = { meta: null, fields: new Set(), timer: 0, seq: 0 };
+const EX_FIELDS_KEY = "ex.fields";
+const EX_FORMAT_NOTES = {
+  csv: "Открывается в Excel и Google Таблицах",
+  xlsx: "Excel: номера остаются текстом, шапка закреплена, включён фильтр",
+  json: "Для программ и интеграций",
+  vcf: "Контакты для телефона: имя и номер, остальные поля — в заметке",
+  txt: "Только номера, по одному в строке",
+};
+
+function exFilterParams() {
+  const q = new URLSearchParams();
+  const v = (id) => $(id).value.trim();
+  if (v("#ex-stage")) q.set("stage", v("#ex-stage"));
+  if (v("#ex-tag")) q.set("tag", v("#ex-tag"));
+  if (v("#ex-from") || v("#ex-to")) q.set("dateField", $("#ex-datefield").value);
+  if (v("#ex-from")) q.set("from", v("#ex-from"));
+  if (v("#ex-to")) q.set("to", v("#ex-to"));
+  if (v("#ex-q")) q.set("q", v("#ex-q"));
+  for (const [id, key] of [["#ex-onlyphones", "onlyPhones"], ["#ex-withparent", "withParent"], ["#ex-withtest", "withTest"]]) {
+    if ($(id).checked) q.set(key, "1");
+  }
+  q.set("fields", [...EX.meta.fields.map((f) => f.key).filter((k) => EX.fields.has(k))].join(","));
+  return q;
+}
+
+function exRenderFields() {
+  const groups = [...new Set(EX.meta.fields.map((f) => f.group))];
+  $("#ex-fields").innerHTML = groups
+    .map(
+      (g) => `<div class="ex-group"><div class="muted small">${esc(g)}</div><div class="checks">${EX.meta.fields
+        .filter((f) => f.group === g)
+        .map((f) => `<label><input type="checkbox" data-field="${f.key}" ${EX.fields.has(f.key) ? "checked" : ""} /> ${esc(f.label)}</label>`)
+        .join("")}</div></div>`,
+    )
+    .join("");
+}
+
+function exSaveFields() {
+  try {
+    localStorage.setItem(EX_FIELDS_KEY, JSON.stringify([...EX.fields]));
+  } catch {}
+}
+
+function exRefreshLinks(params) {
+  $("#ex-downloads").innerHTML =
+    EX.meta.formats
+      .map((f) => {
+        const q = new URLSearchParams(params);
+        q.set("format", f.key);
+        return `<a class="btn ${f.key === "xlsx" ? "primary" : ""}" href="/admin/api/export/download?${q}" title="${esc(EX_FORMAT_NOTES[f.key] ?? "")}" download>${esc(f.label)}</a>`;
+      })
+      .join("") + `<button class="btn ghost" id="ex-copy" type="button" title="Скопировать номера в буфер обмена">Скопировать номера</button>`;
+  $("#ex-copy").addEventListener("click", async () => {
+    try {
+      const q = new URLSearchParams(params);
+      q.set("format", "txt");
+      const text = await (await fetch(`/admin/api/export/download?${q}`)).text();
+      await navigator.clipboard.writeText(text.trim());
+      toast(`Скопировано номеров: ${text.trim() ? text.trim().split("\n").length : 0}`);
+    } catch {
+      toast("Не удалось скопировать");
+    }
+  });
+}
+
+async function exPreview() {
+  const mine = ++EX.seq;
+  const params = exFilterParams();
+  exRefreshLinks(params);
+  try {
+    const d = await api(`export/preview?${params}`);
+    if (mine !== EX.seq) return; // a newer change is already on its way
+    $("#ex-count").textContent = `— найдено: ${d.total}`;
+    $("#ex-table").innerHTML = d.rows.length
+      ? `<thead><tr>${d.columns.map((c) => `<th>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${d.rows
+          .map((r) => `<tr>${d.columns.map((c) => `<td>${esc(r[c.key])}</td>`).join("")}</tr>`)
+          .join("")}</tbody>`
+      : `<tbody><tr><td class="muted">Никого не нашли. Смягчите фильтры.</td></tr></tbody>`;
+    $("#ex-note").textContent =
+      (d.total > d.shown ? `Показаны первые ${d.shown} из ${d.total}; в файл попадут все. ` : "") +
+      (d.withPhone < d.total ? `Без номера (чат скрыт WhatsApp): ${d.total - d.withPhone} — их можно убрать галочкой «Только с номером». ` : "") +
+      "Файл .txt и «Скопировать номера» дают только номера.";
+  } catch (err) {
+    if (mine === EX.seq) toast(err.message);
+  }
+}
+const exSoon = () => {
+  clearTimeout(EX.timer);
+  EX.timer = setTimeout(exPreview, 250);
+};
+
+loaders.export = async () => {
+  if (!EX.meta) {
+    EX.meta = await api("export/meta");
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(EX_FIELDS_KEY) ?? "null");
+    } catch {}
+    const known = new Set(EX.meta.fields.map((f) => f.key));
+    EX.fields = new Set((Array.isArray(saved) ? saved : EX.meta.defaults).filter((k) => known.has(k)));
+    if (!EX.fields.size) EX.fields = new Set(EX.meta.defaults);
+    $("#ex-stage").innerHTML = `<option value="">Все этапы</option>` + EX.meta.stages.map((s) => `<option value="${s.key}">${esc(s.label)}</option>`).join("");
+    $("#ex-tag").innerHTML = `<option value="">Все метки</option>` + EX.meta.tags.map((t) => `<option value="${esc(t.tag)}">${esc(t.tag)} (${t.n})</option>`).join("");
+    const names = { numbers: "Только номера", basic: "Основные", all: "Все поля" };
+    $("#ex-presets").innerHTML = Object.keys(EX.meta.presets).map((k) => `<button class="btn ghost" type="button" data-preset="${k}">${names[k] ?? k}</button>`).join("");
+    exRenderFields();
+    $("#ex-presets").addEventListener("click", (e) => {
+      const k = e.target.dataset?.preset;
+      if (!k) return;
+      EX.fields = new Set(EX.meta.presets[k]);
+      exSaveFields();
+      exRenderFields();
+      exSoon();
+    });
+    $("#ex-fields").addEventListener("change", (e) => {
+      const key = e.target.dataset?.field;
+      if (!key) return;
+      e.target.checked ? EX.fields.add(key) : EX.fields.delete(key);
+      if (!EX.fields.size) {
+        EX.fields.add("phone"); // a sheet needs at least one column
+        exRenderFields();
+        toast("Нужно оставить хотя бы одно поле");
+      }
+      exSaveFields();
+      exSoon();
+    });
+    for (const id of ["#ex-stage", "#ex-tag", "#ex-datefield", "#ex-from", "#ex-to", "#ex-onlyphones", "#ex-withparent", "#ex-withtest"]) {
+      $(id).addEventListener("change", exSoon);
+    }
+    $("#ex-q").addEventListener("input", exSoon);
+    $("#ex-reset").addEventListener("click", () => {
+      for (const id of ["#ex-stage", "#ex-tag", "#ex-from", "#ex-to", "#ex-q"]) $(id).value = "";
+      $("#ex-datefield").value = "first";
+      $("#ex-onlyphones").checked = true;
+      $("#ex-withparent").checked = false;
+      $("#ex-withtest").checked = false;
+      exSoon();
+    });
+  }
+  exPreview();
+};
 
 // ---------- overview ----------
 loaders.overview = async () => {

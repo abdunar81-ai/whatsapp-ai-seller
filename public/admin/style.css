@@ -259,3 +259,16 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* The AI's labels */
 .tag.label { background: color-mix(in srgb, #8b5cf6 16%, transparent); color: #6d28d9; }
 .funnel-bar.cal-label { background: #8b5cf6; }
+
+/* Выгрузка */
+.ex-layout { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(300px, 2fr); gap: 16px; margin-top: 12px; }
+.ex-box { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.ex-box > .form, .ex-box > .row { width: 100%; }
+.ex-title { font-weight: 600; }
+.ex-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ex-dates label { display: flex; flex-direction: column; gap: 6px; }
+.ex-checks { flex-direction: column; gap: 8px; }
+#ex-fields { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.ex-group .checks { margin-top: 6px; gap: 8px 18px; }
+#ex-table td { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 800px) { .ex-layout { grid-template-columns: 1fr; } }

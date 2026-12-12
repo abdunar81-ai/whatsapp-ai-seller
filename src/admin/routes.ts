@@ -35,6 +35,7 @@ import { readMedia } from "../media.js";
 import { addToLibrary, deleteLibrary, listLibrary, updateLibrary } from "../store/library.js";
 import { login, logout, requireAuth, isAuthed } from "./auth.js";
 import { calendarDay, calendarMonth } from "./calendar.js";
+import { FORMATS, buildFile, exportMeta, exportPreview, fileName, parseFields, parseFilter, selectPeople, type Format } from "./export.js";
 
 const startedAt = Date.now();
 
@@ -124,7 +125,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   app.use("/admin/api", api);
 
   // Panel pages: /admin/chats, /admin/chats/<id>, /admin/leads?stage=..., etc. all load the same app.
-  const PAGES = /^\/admin(\/(overview|calendar|chats|leads|questions|tuning|whatsapp|server)(\/[^/]*)?)?\/?$/;
+  const PAGES = /^\/admin(\/(overview|export|calendar|chats|leads|questions|tuning|whatsapp|server)(\/[^/]*)?)?\/?$/;
   app.get(PAGES, (_req, res) => res.sendFile("index.html", { root: "public/admin" }));
 
   api.post("/login", login);
@@ -134,6 +135,19 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
 
   // --- overview ---
   api.get("/stats", h(() => stats()));
+
+  // --- export: the customers' numbers as a sheet, and as a file ---
+  api.get("/export/meta", h(() => exportMeta()));
+  api.get("/export/preview", h((req) => exportPreview(parseFilter(req.query), parseFields(req.query.fields))));
+  api.get("/export/download", (req, res) => {
+    const format = String(req.query.format ?? "csv") as Format;
+    if (!(format in FORMATS)) return res.status(400).json({ error: "Неизвестный формат файла" });
+    const body = buildFile(format, selectPeople(parseFilter(req.query)), parseFields(req.query.fields));
+    res.setHeader("Content-Type", FORMATS[format].type);
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName(format)}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(body);
+  });
 
   // --- calendar: conversations and lead stages per day ---
   api.get("/calendar", h((req) => calendarMonth(req.query.month ? String(req.query.month) : undefined)));
