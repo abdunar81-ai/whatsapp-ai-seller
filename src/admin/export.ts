@@ -130,12 +130,23 @@ export function parseFields(v: unknown): FieldKey[] {
   return keys.length ? keys : DEFAULT_FIELDS;
 }
 
-const phoneOf = (chatId: string): string => {
+const phoneOf = (chatId: string, name: string): string => {
+  const m = /^(\d{7,15})@(c\.us|s\.whatsapp\.net)$/.exec(chatId);
+  if (m) return `+${m[1]}`;
+
+  // Try to extract from the name (e.g. "87010000000 (Bekzat)").
+  // Look for 10-11 digits starting with 7 or 8.
+  const match = name.match(/(?:^|\D)([78]\d{10})(?:\D|$)/) || name.match(/(?:^|\D)(7\d{9})(?:\D|$)/);
+  if (match) {
+    const d = match[1]!;
+    return "+7" + (d.length === 11 ? d.slice(1) : d);
+  }
+
   const [user, domain] = chatId.split("@");
   if (domain === "lid") return `WhatsApp ID ${user}`;
-  const m = /^(\d{7,15})@(c\.us|s\.whatsapp\.net)$/.exec(chatId);
-  return m ? `+${m[1]}` : "";
+  return "";
 };
+
 const localMs = (iso: string) => Date.parse(iso) + config.TZ_OFFSET_HOURS * 3_600_000;
 const localDay = (iso: string) => (iso ? new Date(localMs(iso)).toISOString().slice(0, 10) : "");
 const localStamp = (iso: string) => (iso ? new Date(localMs(iso)).toISOString().slice(0, 16).replace("T", " ") : "");
@@ -168,9 +179,10 @@ function allPeople(): Person[] {
     try {
       d = r.data ? (JSON.parse(r.data) as LeadData) : {};
     } catch {}
+    const name = d.name ?? r.name ?? "";
     return {
-      phone: phoneOf(r.chat_id),
-      name: d.name ?? r.name ?? "",
+      phone: phoneOf(r.chat_id, name),
+      name,
       whatsappName: d.whatsappName ?? r.name ?? "",
       stage: r.stage ?? "none",
       tags: d.tags ?? [],
