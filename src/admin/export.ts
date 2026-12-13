@@ -131,6 +131,8 @@ export function parseFields(v: unknown): FieldKey[] {
 }
 
 const phoneOf = (chatId: string): string => {
+  const [user, domain] = chatId.split("@");
+  if (domain === "lid") return `WhatsApp ID ${user}`;
   const m = /^(\d{7,15})@(c\.us|s\.whatsapp\.net)$/.exec(chatId);
   return m ? `+${m[1]}` : "";
 };
@@ -264,7 +266,7 @@ function toJson(people: Person[], fields: FieldKey[]): string {
 }
 
 function toTxt(people: Person[]): string {
-  const numbers = people.map((p) => p.phone).filter(Boolean);
+  const numbers = people.map((p) => p.phone).filter((p) => p.startsWith("+"));
   return numbers.join("\n") + (numbers.length ? "\n" : "");
 }
 
@@ -290,7 +292,7 @@ function toVcf(people: Person[], fields: FieldKey[]): string {
   };
   const noteKeys = fields.filter((k) => k !== "phone" && k !== "name" && k !== "chatId");
   const cards = people
-    .filter((p) => p.phone)
+    .filter((p) => p.phone.startsWith("+"))
     .map((p) => {
       const name = p.name || p.whatsappName || p.phone;
       const note = noteKeys.map((k) => ({ k, v: cellText(p, k) })).filter((x) => x.v).map((x) => `${label(x.k)}: ${x.v}`).join("\n");
