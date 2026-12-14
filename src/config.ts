@@ -12,6 +12,8 @@ const schema = z.object({
   WAHA_URL: z.string().default("http://localhost:3001"),
   WAHA_API_KEY: z.string().default(""),
   WAHA_SESSION: z.string().default("default"),
+  // WAHA's folder for that session (mounted read-only): tells which number hides behind a privacy id
+  WAHA_SESSION_DIR: z.string().default("waha-sessions/noweb/default"),
   ADMIN_PHONE: z.string().default(""),
   // Admin panel (empty password = panel disabled)
   ADMIN_PASSWORD: z.string().default(""),

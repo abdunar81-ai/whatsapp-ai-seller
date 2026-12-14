@@ -6,6 +6,10 @@ services:
       - "127.0.0.1:3001:3000"   # only reachable from the server itself
     environment:
       WHATSAPP_DEFAULT_ENGINE: NOWEB
+      WHATSAPP_NOWEB_STORE_ENABLED: "True"
+      WAHA_CONF_NOWEB_STORE_ENABLED: "True"
+      WAHA_CONF_NOWEB_STORE_FULL_SYNC: "True"
+      WHATSAPP_NOWEB_STORE_FULL_SYNC: "True"
       WAHA_API_KEY: ${WAHA_API_KEY:-}
       WHATSAPP_HOOK_URL: http://bot:3000/webhooks/waha
       # message.any also brings messages a manager sends from the phone, so the bot knows to stay quiet
@@ -24,6 +28,7 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
+      - ./waha-sessions:/app/waha-sessions:ro   # which number hides behind a WhatsApp privacy id
       - ./data:/app/data   # script.md + bot.db (chats, leads, stats, settings)
     depends_on:
       - waha

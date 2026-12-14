@@ -88,9 +88,15 @@ function maskPhoneInput(input) {
 }
 document.querySelectorAll("input[data-phone]").forEach(maskPhoneInput);
 
+// WhatsApp shows most customers as "<id>@lid"; the server knows the number behind the id.
+let lidPhones = {};
+const loadPhones = async () => {
+  lidPhones = await api("phones").catch(() => lidPhones);
+};
 const phone = (chatId) => {
-  const [d, domain] = String(chatId).split("@");
-  if (domain === "lid") return `WhatsApp ID ${d}`; // privacy id: WhatsApp hides this contact's number
+  const [id, domain] = String(chatId).split("@");
+  const d = lidPhones[chatId] ?? id;
+  if (domain === "lid" && d === id) return `WhatsApp ID ${id}`; // the number isn't known yet
   return /^7\d{10}$/.test(d) ? formatPhone(d) : "+" + d;
 };
 const time = (iso) => (iso ? new Date(iso).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "");
@@ -411,8 +417,15 @@ let openChatId = null;
 
 function renderChatList() {
   const q = $("#chat-search").value.trim().toLowerCase();
+  // "+7 (701) 123…" and "8 701 123…" find the number too
+  const qDigits = /^[\d\s()+-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^8(?=\d{3})/, "7") : "";
   $("#chat-list").innerHTML = chats
-    .filter((c) => !q || `${c.lead_name ?? ""} ${c.name ?? ""} ${c.chat_id}`.toLowerCase().includes(q))
+    .filter(
+      (c) =>
+        !q ||
+        `${c.lead_name ?? ""} ${c.name ?? ""} ${c.chat_id}`.toLowerCase().includes(q) ||
+        (qDigits.length >= 3 && (lidPhones[c.chat_id] ?? "").includes(qDigits)),
+    )
     .map((c) => {
       const tags = [
         c.paused ? '<span class="tag paused">Менеджер</span>' : "",
@@ -1248,7 +1261,7 @@ async function start() {
   const { authed } = await api("me");
   if (!authed) return showLogin();
   showApp();
-  const { settings } = await api("settings");
+  const [{ settings }] = await Promise.all([api("settings"), loadPhones()]);
   $("#bot-enabled").checked = settings.botEnabled;
   refreshHeader();
   currentTab = null; // force the first page load
@@ -1257,7 +1270,9 @@ async function start() {
   start.timer = setInterval(() => {
     if (document.hidden || $("#app").classList.contains("hidden")) return;
     refreshHeader();
-    if (currentTab === "overview" || currentTab === "chats") loaders[currentTab]().catch(() => {});
+    loadPhones().then(() => {
+      if (currentTab === "overview" || currentTab === "chats") loaders[currentTab]().catch(() => {});
+    });
   }, 15000);
 }
 start().catch((err) => toast(err.message));

@@ -74,6 +74,8 @@ if (!messageCols.includes("media")) db.exec("ALTER TABLE messages ADD COLUMN med
 const chatCols = (db.prepare("PRAGMA table_info(chats)").all() as { name: string }[]).map((c) => c.name);
 // Why and since when the bot is paused ('handoff' = the bot called a manager, 'manager' = a manager took over),
 // and when the bot last handed the chat to a manager.
+// The real number (digits) of a customer WhatsApp shows only as "<id>@lid" (store/phones.ts).
+if (!chatCols.includes("phone")) db.exec("ALTER TABLE chats ADD COLUMN phone TEXT");
 if (!chatCols.includes("paused_at")) db.exec("ALTER TABLE chats ADD COLUMN paused_at TEXT");
 if (!chatCols.includes("handoff_at")) db.exec("ALTER TABLE chats ADD COLUMN handoff_at TEXT");
 // Reminders sent to a student who got the test link but went quiet (0, 1 or 2), and when the last one went out.

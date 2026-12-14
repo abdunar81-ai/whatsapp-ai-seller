@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { db, now } from "../db.js";
+import { chatByPhone } from "./phones.js";
 
 export type Direction = "in" | "out" | "manual";
 /** "handoff": the bot called a manager; "manager": a manager took the chat over. */
@@ -139,10 +140,8 @@ export function findChatForResult(ref?: string, phone?: string): { chatId: strin
   if (d.length === 11 && d.startsWith("8")) d = `7${d.slice(1)}`; // 8 707 ... -> 7 707 ...
   if (d.length === 10 && d.startsWith("7")) d = `7${d}`; // 707 ... without the country code
   if (d.length < 10) return undefined;
-  const r = db.prepare("SELECT chat_id FROM chats WHERE chat_id IN (?, ?)").get(`${d}@c.us`, `${d}@s.whatsapp.net`) as
-    | { chat_id: string }
-    | undefined;
-  return r ? { chatId: r.chat_id, by: "phone" } : undefined;
+  const chatId = chatByPhone(d);
+  return chatId ? { chatId, by: "phone" } : undefined;
 }
 
 /** Start the bot's memory over for this chat (the message log is kept). */

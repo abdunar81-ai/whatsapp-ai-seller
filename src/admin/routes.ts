@@ -32,6 +32,7 @@ import {
 } from "../store/questions.js";
 import { voiceEnabled } from "../ai/transcribe.js";
 import { readMedia } from "../media.js";
+import { lidPhones, phoneFor } from "../store/phones.js";
 import { addToLibrary, deleteLibrary, listLibrary, updateLibrary } from "../store/library.js";
 import { login, logout, requireAuth, isAuthed } from "./auth.js";
 import { calendarDay, calendarMonth } from "./calendar.js";
@@ -154,6 +155,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   api.get("/calendar/:day", h((req) => calendarDay(String(req.params.day))));
 
   // --- conversations ---
+  api.get("/phones", h(() => lidPhones()));
   api.get("/chats", h(() => listChats()));
   api.get("/chats/:id/messages", h((req) => ({ chat: getChat(String(req.params.id)), messages: chatMessages(String(req.params.id)) })));
   api.get("/media/:name", (req, res) => {
@@ -194,11 +196,17 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   );
   api.get("/leads.csv", (_req, res) => {
     const cols = [
-      "chatId", "name", "whatsappName", "grade", "subjects", "specialty", "startedPrep", "testResult", "targetScore",
+      "phone", "chatId", "name", "whatsappName", "grade", "subjects", "specialty", "startedPrep", "testResult", "targetScore",
       "priorities", "parentPhone", "paymentPreference", "tags", "stage", "notes", "createdAt", "updatedAt",
     ] as const;
     const rows = listLeads().map((l) =>
-      cols.map((c) => csvEscape(c === "tags" ? (l.tags ?? []).join("; ") : (l as unknown as Record<string, unknown>)[c])).join(","),
+      cols
+        .map((c) =>
+          csvEscape(
+            c === "phone" ? phoneFor(l.chatId) : c === "tags" ? (l.tags ?? []).join("; ") : (l as unknown as Record<string, unknown>)[c],
+          ),
+        )
+        .join(","),
     );
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", 'attachment; filename="leads.csv"');

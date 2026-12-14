@@ -1,12 +1,13 @@
 import { deflateRawSync } from "node:zlib";
 import { config } from "../config.js";
 import { db } from "../db.js";
+import { phoneFor } from "../store/phones.js";
 import { LEAD_STAGES, knownTags, type LeadData } from "../store/leads.js";
 
 /**
  * «Выгрузка»: the customers' numbers as a sheet — which people (filters), which
  * columns (fields) — and the same sheet as a file: CSV, Excel, JSON, vCard or a plain
- * list of numbers. One person per WhatsApp chat; the phone is taken from the chat id.
+ * list of numbers. One person per WhatsApp chat; the number comes from store/phones.ts.
  */
 
 export const STAGE_LABELS: Record<string, string> = {
@@ -98,7 +99,7 @@ export interface ExportFilter {
   from: string; // YYYY-MM-DD, in the bot's local time
   to: string;
   q: string;
-  onlyPhones: boolean; // chats WhatsApp hides behind an internal id have no number
+  onlyPhones: boolean; // skip the few whose number WhatsApp has not told us
   withParent: boolean;
   withTest: boolean;
 }
@@ -130,22 +131,13 @@ export function parseFields(v: unknown): FieldKey[] {
   return keys.length ? keys : DEFAULT_FIELDS;
 }
 
-const phoneOf = (chatId: string, name: string): string => {
-  const m = /^(\d{7,15})@(c\.us|s\.whatsapp\.net)$/.exec(chatId);
-  if (m) return `+${m[1]}`;
-
-  // Try to extract from the name (e.g. "87010000000 (Bekzat)").
-  // Look for 10-11 digits starting with 7 or 8.
-  const match = name.match(/(?:^|\D)([78]\d{10})(?:\D|$)/) || name.match(/(?:^|\D)(7\d{9})(?:\D|$)/);
-  if (match) {
-    const d = match[1]!;
-    return "+7" + (d.length === 11 ? d.slice(1) : d);
-  }
-
+const phoneOf = (chatId: string): string => {
+  const phone = phoneFor(chatId);
+  if (phone) return `+${phone}`;
   const [user, domain] = chatId.split("@");
-  if (domain === "lid") return `WhatsApp ID ${user}`;
-  return "";
+  return domain === "lid" ? `WhatsApp ID ${user}` : ""; // WhatsApp hasn't told us the number yet
 };
+const hasNumber = (p: { phone: string }) => p.phone.startsWith("+");
 
 const localMs = (iso: string) => Date.parse(iso) + config.TZ_OFFSET_HOURS * 3_600_000;
 const localDay = (iso: string) => (iso ? new Date(localMs(iso)).toISOString().slice(0, 10) : "");
@@ -181,7 +173,7 @@ function allPeople(): Person[] {
     } catch {}
     const name = d.name ?? r.name ?? "";
     return {
-      phone: phoneOf(r.chat_id, name),
+      phone: phoneOf(r.chat_id),
       name,
       whatsappName: d.whatsappName ?? r.name ?? "",
       stage: r.stage ?? "none",
@@ -212,7 +204,7 @@ export function selectPeople(f: ExportFilter): Person[] {
   const at = { first: "firstMessageAt", last: "lastMessageAt", lead: "leadUpdatedAt" }[f.dateField] as FieldKey;
   return allPeople()
     .filter((p) => {
-      if (f.onlyPhones && !p.phone) return false;
+      if (f.onlyPhones && !hasNumber(p)) return false;
       if (f.stage && p.stage !== f.stage) return false;
       if (f.tag && !p.tags.some((t) => lower(t) === lower(f.tag))) return false;
       if (f.withParent && !p.parentPhone.trim()) return false;
@@ -278,7 +270,7 @@ function toJson(people: Person[], fields: FieldKey[]): string {
 }
 
 function toTxt(people: Person[]): string {
-  const numbers = people.map((p) => p.phone).filter((p) => p.startsWith("+"));
+  const numbers = people.filter(hasNumber).map((p) => p.phone);
   return numbers.join("\n") + (numbers.length ? "\n" : "");
 }
 
@@ -304,7 +296,7 @@ function toVcf(people: Person[], fields: FieldKey[]): string {
   };
   const noteKeys = fields.filter((k) => k !== "phone" && k !== "name" && k !== "chatId");
   const cards = people
-    .filter((p) => p.phone.startsWith("+"))
+    .filter(hasNumber)
     .map((p) => {
       const name = p.name || p.whatsappName || p.phone;
       const note = noteKeys.map((k) => ({ k, v: cellText(p, k) })).filter((x) => x.v).map((x) => `${label(x.k)}: ${x.v}`).join("\n");
@@ -480,7 +472,7 @@ export function exportPreview(f: ExportFilter, fields: FieldKey[]) {
   const people = selectPeople(f);
   return {
     total: people.length,
-    withPhone: people.filter((p) => p.phone).length,
+    withPhone: people.filter(hasNumber).length,
     shown: Math.min(PREVIEW_ROWS, people.length),
     columns: fields.map((k) => ({ key: k, label: label(k) })),
     rows: people.slice(0, PREVIEW_ROWS).map((p) => Object.fromEntries(fields.map((k) => [k, cellText(p, k)]))),

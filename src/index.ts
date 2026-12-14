@@ -19,6 +19,7 @@ import {
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getSettings } from "./store/settings.js";
+import { phoneFor } from "./store/phones.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
 import { getLead, upsertLead } from "./store/leads.js";
 import { transcribe, voiceEnabled } from "./ai/transcribe.js";
@@ -127,8 +128,9 @@ const chatLink = (chatId: string) =>
   config.DOMAIN ? `\nЧат: https://${config.DOMAIN}/admin/chats/${encodeURIComponent(chatId).replace(/%40/g, "@")}` : "";
 
 const prettyPhone = (chatId: string) => {
-  const [d = "", domain] = chatId.split("@");
-  if (domain === "lid") return `(WhatsApp ID ${d}, номер скрыт)`;
+  const [id = "", domain] = chatId.split("@");
+  const d = phoneFor(chatId) ?? id;
+  if (domain === "lid" && d === id) return `(WhatsApp ID ${d}, номер скрыт)`;
   return /^7\d{10}$/.test(d) ? `+7 (${d.slice(1, 4)}) ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9)}` : `+${d}`;
 };
 
