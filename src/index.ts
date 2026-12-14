@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { HANDOFF_REPLY, replyToCustomer, type Turn } from "./ai/seller.js";
 import { BaileysClient } from "./whatsapp/baileys.js";
 import { WahaClient } from "./whatsapp/waha.js";
+import { createWatchdog } from "./whatsapp/watchdog.js";
 import type { IncomingMessage, WhatsAppClient } from "./whatsapp/types.js";
 import {
   findChatForResult,
@@ -620,6 +621,20 @@ setTimeout(() => {
   void run();
   setInterval(run, CATCH_UP_EVERY_MS);
 }, 30_000);
+
+// Baileys reconnects by itself; WAHA gives up after a long outage and needs a restart.
+if (config.WHATSAPP_PROVIDER === "waha") {
+  const watchdog = createWatchdog(wa, async (downMs) => {
+    // Replies given up on while WhatsApp was down get another chance.
+    failures.clear();
+    const minutes = Math.round(downMs / 60_000);
+    if (minutes >= 5) {
+      await sendAlert(`⚠️ WhatsApp был недоступен около ${minutes} мин. Связь восстановлена автоматически, бот отвечает на пропущенные сообщения.`);
+    }
+    await catchUp();
+  });
+  setInterval(() => void watchdog.check(), 60_000);
+}
 app.listen(config.PORT, () => {
   console.log(`Server listening on :${config.PORT} (WhatsApp via ${config.WHATSAPP_PROVIDER})`);
 });
