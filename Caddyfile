@@ -6,3 +6,10 @@
 	respond @webhook 404
 	reverse_proxy bot:3000
 }
+
+# amoCRM, deployed separately (repo amocrm, docker-compose.prod.yml) on this server.
+# Its "web" container joins this project's network under the alias amocrm-web.
+glucose-crm.kzboard.online {
+	encode gzip
+	reverse_proxy amocrm-web:80
+}
