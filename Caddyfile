@@ -9,7 +9,8 @@
 
 # amoCRM, deployed separately (repo amocrm, docker-compose.prod.yml) on this server.
 # Its "web" container joins this project's network under the alias amocrm-web.
-glucose-crm.kzboard.online {
+# The sslip.io name resolves to this server's IP with no DNS setup.
+glucose-crm.kzboard.online, crm.89-126-202-174.sslip.io {
 	encode gzip
 	reverse_proxy amocrm-web:80
 }
