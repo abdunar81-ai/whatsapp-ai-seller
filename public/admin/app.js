@@ -137,7 +137,7 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- routing ----------
 // URLs: /admin/overview, /admin/chats, /admin/chats/<chat id>, /admin/leads?stage=<stage>,
-//       /admin/export, /admin/tuning, /admin/whatsapp, /admin/server
+//       /admin/export, /admin/tuning, /admin/tuning/flow, /admin/whatsapp, /admin/server
 const TABS = ["overview", "chats", "export", "calendar", "leads", "questions", "tuning", "whatsapp", "server"];
 const TAB_TITLES = { overview: "Обзор", chats: "Чаты", export: "Выгрузка", calendar: "Календарь", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
 const BASE = "/admin";
@@ -155,6 +155,7 @@ function parseRoute() {
     questionId: tab === "questions" && parts[1] ? Number(parts[1]) : null,
     calDay: tab === "calendar" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : null,
     stage: new URLSearchParams(location.search).get("stage") ?? "",
+    view: tab === "tuning" && parts[1] === "flow" ? "flow" : "text",
   };
 }
 
@@ -186,6 +187,9 @@ function applyRoute() {
   } else if (r.tab === "leads") {
     $("#lead-filter").value = r.stage;
     loaders.leads();
+  } else if (r.tab === "tuning") {
+    if (tabChanged || !loaded.has(r.tab)) loaders.tuning();
+    showScriptView(r.view); // flow.js
   } else if (tabChanged || !loaded.has(r.tab)) {
     loaders[r.tab]?.();
   }
@@ -1016,6 +1020,7 @@ loaders.tuning = async () => {
   $("#script").value = script;
   $("#script-status").textContent = "";
   $("#effort").innerHTML = efforts.map((e) => `<option ${e === settings.effort ? "selected" : ""}>${e}</option>`).join("");
+  setScriptMode(settings.scriptMode); // flow.js
   $("#paymentLink").value = settings.paymentLink;
   $("#adminPhone").value = formatPhone(settings.adminPhone);
 };

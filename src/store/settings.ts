@@ -8,12 +8,17 @@ export const MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5
 export type Model = (typeof MODELS)[number];
 export type Effort = (typeof EFFORTS)[number];
 
+export const SCRIPT_MODES = ["text", "flow"] as const;
+export type ScriptMode = (typeof SCRIPT_MODES)[number];
+
 export interface Settings {
   botEnabled: boolean;
   model: string;
   effort: Effort;
   paymentLink: string;
   adminPhone: string;
+  /** What leads the chat: the text script, or the map of cards («Схема»). */
+  scriptMode: ScriptMode;
 }
 
 const defaults = (): Settings => ({
@@ -22,6 +27,7 @@ const defaults = (): Settings => ({
   effort: config.CLAUDE_EFFORT,
   paymentLink: config.KASPI_PAYMENT_LINK,
   adminPhone: config.ADMIN_PHONE,
+  scriptMode: "text",
 });
 
 export function getSettings(): Settings {

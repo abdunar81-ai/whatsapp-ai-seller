@@ -6,7 +6,7 @@ import { db } from "../db.js";
 import { recentLogs } from "../logs.js";
 import { replyToCustomer, type Turn } from "../ai/seller.js";
 import { chatMessages, getChat, listChats, logMessage, resetHistory, setPaused } from "../store/chats.js";
-import { LEAD_STAGES, listLeads, upsertLead, type LeadStage } from "../store/leads.js";
+import { LEAD_STAGES, listLeads, upsertLead, type LeadStage, type LeadData } from "../store/leads.js";
 import {
   EFFORTS,
   MODELS,
@@ -16,7 +16,9 @@ import {
   readScriptVersion,
   updateSettings,
   writeScript,
+  SCRIPT_MODES,
   type Effort,
+  type ScriptMode,
 } from "../store/settings.js";
 import type { WhatsAppClient } from "../whatsapp/types.js";
 import {
@@ -31,6 +33,8 @@ import {
   updateKnowledge,
 } from "../store/questions.js";
 import { voiceEnabled } from "../ai/transcribe.js";
+import { remindFlow, runFlow } from "../ai/flow.js";
+import { clearFlowNodes, listFlowVersions, parseFlow, readFlow, readFlowVersion, writeFlow } from "../store/flow.js";
 import { readMedia } from "../media.js";
 import { lidPhones, phoneFor } from "../store/phones.js";
 import { addToLibrary, deleteLibrary, listLibrary, updateLibrary } from "../store/library.js";
@@ -104,6 +108,12 @@ function stats() {
     daily,
   };
 }
+
+const cleanTurns = (v: unknown): Turn[] =>
+  (Array.isArray(v) ? (v as Turn[]) : [])
+    .filter((t) => (t?.role === "user" || t?.role === "assistant") && typeof t.text === "string")
+    .map((t) => ({ role: t.role, text: t.text }))
+    .slice(-40);
 
 function csvEscape(v: unknown): string {
   let s = v == null ? "" : String(v);
@@ -264,6 +274,28 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   );
   api.get("/script/versions", h(() => ({ versions: listScriptVersions() })));
   api.get("/script/versions/:name", h((req) => ({ script: readScriptVersion(String(req.params.name)) })));
+  api.get("/flow", h(() => ({ flow: readFlow(), mode: getSettings().scriptMode, versions: listFlowVersions(), files: listLibrary().map((i) => i.name) })));
+  api.put(
+    "/flow",
+    h((req) => {
+      writeFlow(parseFlow(req.body?.flow));
+      console.log("[admin] script map updated");
+      return { versions: listFlowVersions() };
+    }),
+  );
+  api.get("/flow/versions/:name", h((req) => ({ flow: readFlowVersion(String(req.params.name)) })));
+  // Walk the map as sent by the panel (unsaved changes included). The panel keeps the place and the lead.
+  api.post(
+    "/flow/test",
+    h(async (req) => {
+      const flow = parseFlow(req.body?.flow);
+      const node = req.body?.node ? String(req.body.node) : undefined;
+      const lead = (req.body?.lead ?? {}) as LeadData;
+      const history = cleanTurns(req.body?.history);
+      if (req.body?.silence) return { outcome: remindFlow({ flow, node, lead, history }) ?? null };
+      return { outcome: await runFlow({ flow, chatId: "test:admin", node, history, lead }) };
+    }),
+  );
   api.get("/settings", h(() => ({ settings: getSettings(), efforts: EFFORTS, models: MODELS })));
   api.put(
     "/settings",
@@ -271,7 +303,13 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
       const b = req.body ?? {};
       if (b.effort !== undefined && !EFFORTS.includes(b.effort)) throw new Error("Неизвестное значение effort");
       if (b.model !== undefined && !(MODELS as readonly string[]).includes(b.model)) throw new Error("Неизвестная модель");
+      if (b.scriptMode !== undefined && !SCRIPT_MODES.includes(b.scriptMode)) throw new Error("Неизвестный режим скрипта");
+      if (b.scriptMode === "flow" && getSettings().scriptMode !== "flow") {
+        readFlow(); // must be readable before students depend on it
+        clearFlowNodes();
+      }
       const s = updateSettings({
+        scriptMode: b.scriptMode as ScriptMode | undefined,
         botEnabled: b.botEnabled === undefined ? undefined : Boolean(b.botEnabled),
         effort: b.effort as Effort | undefined,
         model: b.model as string | undefined,
@@ -285,10 +323,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   api.post(
     "/test",
     h(async (req) => {
-      const history = (Array.isArray(req.body?.history) ? req.body.history : []) as Turn[];
-      const clean = history
-        .filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.text === "string")
-        .slice(-40);
+      const clean = cleanTurns(req.body?.history);
       const files: string[] = [];
       const reply = await replyToCustomer(
         { chatId: "test:admin", dryRun: true, notifyHuman, askManager: async () => ({ id: 0, duplicate: false }), testFiles: files },

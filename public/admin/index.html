@@ -213,7 +213,34 @@
 
       <!-- Настройка бота -->
       <section data-panel="tuning" class="hidden">
-        <div class="grid two">
+        <div class="mode-bar">
+          <div class="mode-seg" id="script-view" role="tablist" aria-label="Вид скрипта">
+            <button type="button" role="tab" data-view="text">Текст</button>
+            <button type="button" role="tab" data-view="flow">Схема</button>
+          </div>
+          <span class="muted" id="mode-now"></span>
+          <button type="button" class="btn" id="mode-switch"></button>
+        </div>
+        <div id="flow-view" class="hidden">
+          <div class="flow-bar">
+            <button type="button" class="btn" id="flow-add">+ Карточка</button>
+            <button type="button" class="btn" id="flow-tidy" title="Расставить карточки по уровням">Выровнять</button>
+            <span class="muted small" id="flow-status"></span>
+            <span class="grow"></span>
+            <select id="flow-versions" aria-label="Прошлые версии"><option value="">Прошлые версии…</option></select>
+            <button type="button" class="btn" id="flow-test">Проверить диалог</button>
+            <button type="button" class="btn primary" id="flow-save">Сохранить схему</button>
+          </div>
+          <div class="flow-body">
+            <div class="flow-canvas" id="flow-canvas" tabindex="0" aria-label="Схема диалога">
+              <div class="flow-world" id="flow-world"><svg id="flow-lines"></svg></div>
+              <div class="flow-zoom"><button type="button" class="btn" data-zoom="out" aria-label="Отдалить">−</button><button type="button" class="btn" data-zoom="in" aria-label="Приблизить">+</button><button type="button" class="btn" data-zoom="fit">Вписать</button></div>
+              <div class="flow-legend small"><span class="k answer">по ответу</span><span class="k auto">сразу</span><span class="k silence">если молчит</span></div>
+            </div>
+            <aside class="flow-side" id="flow-side"></aside>
+          </div>
+        </div>
+        <div id="text-view" class="grid two">
           <div class="card">
             <div class="row between">
               <h3>Скрипт продаж</h3>
@@ -336,5 +363,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/admin/app.js"></script>
+  <script src="/admin/flow.js"></script>
 </body>
 </html>
