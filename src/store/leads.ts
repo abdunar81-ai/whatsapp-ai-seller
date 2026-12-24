@@ -75,6 +75,14 @@ export function getLead(chatId: string): Lead | undefined {
   return row ? toLead(row) : undefined;
 }
 
+/** What is known about the customer, without the bookkeeping fields. */
+export function leadFacts(chatId: string): LeadData {
+  const lead = getLead(chatId);
+  if (!lead) return {};
+  const { chatId: _c, stage: _s, createdAt: _a, updatedAt: _u, ...facts } = lead;
+  return facts;
+}
+
 /** Merge new fields into the chat's lead; returns the lead before and after. */
 export function upsertLead(
   chatId: string,

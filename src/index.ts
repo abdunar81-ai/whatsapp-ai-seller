@@ -2,7 +2,8 @@ import "./logs.js";
 import express from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "./config.js";
-import { HANDOFF_REPLY, replyToCustomer, type Turn } from "./ai/seller.js";
+import { alertManager, HANDOFF_REPLY, replyToCustomer, type Turn } from "./ai/seller.js";
+import { remindFlow, runFlow, type FlowOutcome } from "./ai/flow.js";
 import { BaileysClient } from "./whatsapp/baileys.js";
 import { WahaClient } from "./whatsapp/waha.js";
 import { createWatchdog } from "./whatsapp/watchdog.js";
@@ -21,8 +22,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getSettings } from "./store/settings.js";
 import { phoneFor } from "./store/phones.js";
+import { flowNodeOf, readFlow, setFlowNode } from "./store/flow.js";
+import { findLibrary } from "./store/library.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
-import { getLead, upsertLead } from "./store/leads.js";
+import { getLead, leadFacts, upsertLead } from "./store/leads.js";
 import { transcribe, voiceEnabled } from "./ai/transcribe.js";
 import { correctTranscript } from "./ai/correct.js";
 import { describeAttachment } from "./ai/attachment.js";
@@ -341,6 +344,26 @@ function scheduleReply(chatId: string, senderName?: string, delay = REPLY_DELAY_
 const MAX_ATTEMPTS = 3;
 const failures = new Map<string, number>();
 
+/** «Схема» mode: send what the map says, then remember the new place. A failed send leaves the place as it was. */
+async function sendFlowOutcome(chatId: string, senderName: string | undefined, o: FlowOutcome): Promise<void> {
+  // A card never takes a customer back from the managers.
+  const keep = ["handed_over", "paid"].includes(getLead(chatId)?.stage ?? "");
+  upsertLead(chatId, { whatsappName: senderName, ...o.lead, ...(o.stage && !keep ? { stage: o.stage } : {}) });
+  for (const name of o.files) {
+    const item = findLibrary(name);
+    if (item) await sendLibraryFile(chatId, item);
+    else console.warn(`[flow] no file "${name}" in the library`);
+  }
+  for (const text of o.messages) {
+    const filled = withTestRef(chatId, text);
+    await sendWithRetry(chatId, filled);
+    logMessage(chatId, "out", filled);
+  }
+  setFlowNode(chatId, o.node);
+  if (o.question) await askManagerFor(chatId, senderName)(o.question);
+  if (o.human) await alertManager({ chatId, senderName, notifyHuman }, o.human);
+}
+
 /** Answer everything the student has written so far (history includes all their new messages). */
 async function reply(chatId: string, senderName?: string): Promise<void> {
   if (!(await botMayReply(chatId))) return; // a human is handling it
@@ -353,6 +376,12 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
 
   await wa.setTyping(chatId, true);
   try {
+    if (getSettings().scriptMode === "flow") {
+      const outcome = await runFlow({ flow: readFlow(), chatId, node: flowNodeOf(chatId), history, lead: leadFacts(chatId) });
+      await sendFlowOutcome(chatId, senderName, outcome);
+      failures.delete(chatId);
+      return;
+    }
     const text = await replyToCustomer(
       {
         chatId,
@@ -471,6 +500,17 @@ async function sendFollowUp(chatId: string, n: number, senderName?: string): Pro
     text: m.text,
     image: m.media ?? undefined,
   }));
+  if (getSettings().scriptMode === "flow") {
+    const outcome = remindFlow({ flow: readFlow(), node: flowNodeOf(chatId), history, lead: leadFacts(chatId) });
+    if (!outcome) return; // no «молчит» arrow on this card
+    try {
+      await sendFlowOutcome(chatId, senderName, outcome);
+      console.log(`[follow-up] map reminder sent to ${chatId} after ${hours}h of silence`);
+    } catch (err) {
+      console.error(`[follow-up] map reminder to ${chatId} failed`, err);
+    }
+    return;
+  }
   history.push({
     role: "user",
     text:

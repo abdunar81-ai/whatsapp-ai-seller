@@ -92,6 +92,27 @@ const MAX_IMAGES = 3;
 
 const NOTIFY_STAGES = new Set(["ready_to_pay", "parent_call"]);
 
+/** Call a manager into the chat, once per customer. Returns false if they were already called. */
+export async function alertManager(ctx: Pick<SellerContext, "chatId" | "senderName" | "notifyHuman">, reason: string): Promise<boolean> {
+  const before = getLead(ctx.chatId);
+  if (before?.stage === "handed_over") return false;
+  const lead = upsertLead(ctx.chatId, {
+    whatsappName: ctx.senderName,
+    ...(before?.stage === "paid" ? {} : { stage: "handed_over" as const }),
+  }).after;
+  const who = [
+    lead.name ?? ctx.senderName,
+    lead.grade && `${lead.grade} сынып`,
+    lead.subjects,
+    lead.testResult && `тест: ${lead.testResult}`,
+    lead.targetScore && `мақсат: ${lead.targetScore}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  await ctx.notifyHuman(`Нужен менеджер: ${who || "клиент"} (${ctx.chatId}). ${reason}`);
+  return true;
+}
+
 function buildTools(ctx: SellerContext) {
   return [
     betaZodTool({
@@ -175,25 +196,9 @@ function buildTools(ctx: SellerContext) {
       }),
       run: async ({ reason }) => {
         if (ctx.dryRun) return "Test mode: no manager was notified. Keep helping the customer as usual.";
-        const before = getLead(ctx.chatId);
-        if (before?.stage === "handed_over") {
+        if (!(await alertManager(ctx, reason))) {
           return "The manager was already alerted about this customer earlier; no new alert sent. Keep answering the customer yourself as usual.";
         }
-        const lead = upsertLead(ctx.chatId, {
-          whatsappName: ctx.senderName,
-          ...(before?.stage === "paid" ? {} : { stage: "handed_over" as const }),
-        }).after;
-        const who = [
-          lead.name ?? ctx.senderName,
-          lead.grade && `${lead.grade} сынып`,
-          lead.subjects,
-          lead.testResult && `тест: ${lead.testResult}`,
-          lead.targetScore && `мақсат: ${lead.targetScore}`,
-        ]
-          .filter(Boolean)
-          .join(", ");
-
-        await ctx.notifyHuman(`Нужен менеджер: ${who || "клиент"} (${ctx.chatId}). ${reason}`);
         return "The manager has been alerted and will also write to the customer. Keep answering the customer yourself as usual; never go silent.";
       },
     }),
