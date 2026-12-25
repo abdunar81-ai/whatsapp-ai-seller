@@ -78,6 +78,8 @@ const chatCols = (db.prepare("PRAGMA table_info(chats)").all() as { name: string
 if (!chatCols.includes("phone")) db.exec("ALTER TABLE chats ADD COLUMN phone TEXT");
 // «Схема» mode: the card of the map this chat stands on (store/flow.ts).
 if (!chatCols.includes("flow_node")) db.exec("ALTER TABLE chats ADD COLUMN flow_node TEXT");
+// «Схема»: when the next card goes out by itself (an "at once" arrow with a pause).
+if (!chatCols.includes("flow_next_at")) db.exec("ALTER TABLE chats ADD COLUMN flow_next_at TEXT");
 if (!chatCols.includes("paused_at")) db.exec("ALTER TABLE chats ADD COLUMN paused_at TEXT");
 if (!chatCols.includes("handoff_at")) db.exec("ALTER TABLE chats ADD COLUMN handoff_at TEXT");
 // Reminders sent to a student who got the test link but went quiet (0, 1 or 2), and when the last one went out.

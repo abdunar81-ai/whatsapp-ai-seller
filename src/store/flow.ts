@@ -9,6 +9,7 @@ import { LEAD_STAGES } from "./leads.js";
  * «Схема»: the sales script as a map. A card is a message the bot sends word for word; an arrow says
  * when the chat moves to the next card. src/ai/flow.ts walks it.
  */
+const MAX_DELAY_MIN = 180;
 const id = z.string().regex(/^[\w-]{1,40}$/);
 const nodeSchema = z.object({
   id,
@@ -29,6 +30,8 @@ const edgeSchema = z.object({
   kind: z.enum(["answer", "auto", "silence"]), // the AI picks it by `when` / at once / no reply for hours
   label: z.string().max(60),
   when: z.string().max(600),
+  // "auto" arrows only: minutes to wait before the next card (none = at once)
+  delayMin: z.number().int("Пауза — целое число минут").min(0).max(MAX_DELAY_MIN, `Пауза — не больше ${MAX_DELAY_MIN} минут`).optional(),
 });
 const flowSchema = z.object({
   info: z.string().max(20_000),
@@ -108,9 +111,27 @@ export function flowNodeOf(chatId: string): string | undefined {
 
 /** Forget every place on the map: chats that went on without it are located again when it is switched on. */
 export function clearFlowNodes(): void {
-  db.exec("UPDATE chats SET flow_node = NULL WHERE flow_node IS NOT NULL");
+  db.exec("UPDATE chats SET flow_node = NULL, flow_next_at = NULL WHERE flow_node IS NOT NULL OR flow_next_at IS NOT NULL");
 }
 
 export function setFlowNode(chatId: string, node: string): void {
   db.prepare("UPDATE chats SET flow_node = ? WHERE chat_id = ?").run(node, chatId);
+}
+
+/** When this chat's next card goes out by itself; undefined if none is waiting. */
+export function nextCardAt(chatId: string): string | undefined {
+  const r = db.prepare("SELECT flow_next_at FROM chats WHERE chat_id = ?").get(chatId) as { flow_next_at: string | null } | undefined;
+  return r?.flow_next_at ?? undefined;
+}
+
+/** Kept in the database, so a restart doesn't lose a waiting card. */
+export function setNextCardAt(chatId: string, at: number | undefined): void {
+  db.prepare("UPDATE chats SET flow_next_at = ? WHERE chat_id = ?").run(at === undefined ? null : new Date(at).toISOString(), chatId);
+}
+
+export function dueNextCards(): { chat_id: string; name: string | null }[] {
+  return db.prepare("SELECT chat_id, name FROM chats WHERE flow_next_at <= ? ORDER BY flow_next_at").all(new Date().toISOString()) as {
+    chat_id: string;
+    name: string | null;
+  }[];
 }

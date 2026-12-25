@@ -35,6 +35,8 @@ export interface FlowOutcome {
   /** Cards entered on this turn, in order. */
   entered: string[];
   messages: string[];
+  /** The next card goes out by itself after this many minutes. */
+  waitMin?: number;
   /** Library files to send before the messages. */
   files: string[];
   lead: LeadData & { removeTags?: string[] };
@@ -163,10 +165,10 @@ export function fillCard(text: string, lead: LeadData): string {
     .trim();
 }
 
-/** Enter a card and every card behind an "at once" arrow. */
-function enter(flow: Flow, first: string, lead: LeadData, russian: boolean): Pick<FlowOutcome, "node" | "entered" | "messages" | "files" | "stage" | "human"> {
+/** Enter a card and every card behind an "at once" arrow, up to the first arrow with a pause. */
+function enter(flow: Flow, first: string, lead: LeadData, russian: boolean): Pick<FlowOutcome, "node" | "entered" | "messages" | "files" | "stage" | "human" | "waitMin"> {
   const out = { node: first, entered: [] as string[], messages: [] as string[], files: [] as string[] } as ReturnType<typeof enter>;
-  for (let id: string | undefined = first; id; id = arrowsOf(flow, id, "auto")[0]?.to) {
+  for (let id: string | undefined = first; id; ) {
     const card = flow.nodes.find((n) => n.id === id);
     if (!card) break;
     out.node = id;
@@ -175,6 +177,12 @@ function enter(flow: Flow, first: string, lead: LeadData, russian: boolean): Pic
     out.files.push(...card.files);
     if (card.stage) out.stage = card.stage;
     if (card.type === "handoff") out.human = `Схема: карточка «${card.title}»`;
+    const next: FlowEdge | undefined = arrowsOf(flow, id, "auto")[0];
+    if (next?.delayMin) {
+      out.waitMin = next.delayMin;
+      break;
+    }
+    id = next?.to;
   }
   return out;
 }
@@ -210,6 +218,9 @@ export async function runFlow(input: FlowInput): Promise<FlowOutcome> {
       ? `Arrows${secondChance ? " (this card is final: pick one ONLY if the customer now clearly corrects what they said earlier, e.g. another grade or other subjects)" : ""}:\n` +
         arrows.map((e) => `- ${e.id} -> "${title(e.to)}": ${e.when}`).join("\n")
       : 'No arrows: "stay" is the only choice.',
+    greeted &&
+      arrowsOf(flow, at, "auto").length > 0 &&
+      "The next card is sent automatically in a moment, whatever they write. Just answer what they said, briefly; don't ask them for anything and don't announce the card.",
     // After a reset only what the customer has written since then counts; managers still see the old lead.
     !input.reset && `Known about the customer: ${JSON.stringify({ ...input.lead, tags: undefined })}`,
     `Their labels: ${tags.join(", ") || "none"}. Labels in use: ${inUse.join(", ") || "none"}.`,
@@ -263,8 +274,16 @@ export async function runFlow(input: FlowInput): Promise<FlowOutcome> {
 
 /** The student has been silent for hours: follow the "silence" arrow, if this card has one. */
 export function remindFlow(input: Omit<FlowInput, "chatId">): FlowOutcome | undefined {
-  const { flow, node, lead, history } = input;
-  const arrow = node ? arrowsOf(flow, node, "silence")[0] : undefined;
+  return follow(input, "silence");
+}
+
+/** The pause on the card's arrow is over: go to the next card. Undefined if the map has no such arrow any more. */
+export function advanceFlow(input: Omit<FlowInput, "chatId">): FlowOutcome | undefined {
+  return follow(input, "auto");
+}
+
+function follow({ flow, node, lead, history }: Omit<FlowInput, "chatId">, kind: "silence" | "auto"): FlowOutcome | undefined {
+  const arrow = node ? arrowsOf(flow, node, kind)[0] : undefined;
   if (!arrow) return undefined;
   const said = history.filter((t) => t.role === "user" && !/^[📷📊🎤]/u.test(t.text)).at(-1)?.text ?? "";
   const russian = flow.language === "auto" && /[а-яё]/i.test(said) && !/[әғқңөұүһі]/i.test(said);

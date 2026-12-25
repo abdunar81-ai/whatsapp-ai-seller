@@ -3,7 +3,7 @@ import express from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "./config.js";
 import { alertManager, HANDOFF_REPLY, replyToCustomer, type Turn } from "./ai/seller.js";
-import { remindFlow, runFlow, type FlowOutcome } from "./ai/flow.js";
+import { advanceFlow, remindFlow, runFlow, type FlowOutcome } from "./ai/flow.js";
 import { BaileysClient } from "./whatsapp/baileys.js";
 import { WahaClient } from "./whatsapp/waha.js";
 import { createWatchdog } from "./whatsapp/watchdog.js";
@@ -22,7 +22,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getSettings } from "./store/settings.js";
 import { phoneFor } from "./store/phones.js";
-import { flowNodeOf, readFlow, setFlowNode } from "./store/flow.js";
+import { dueNextCards, flowNodeOf, nextCardAt, readFlow, setFlowNode, setNextCardAt } from "./store/flow.js";
 import { findLibrary } from "./store/library.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
 import { getLead, leadFacts, upsertLead } from "./store/leads.js";
@@ -360,6 +360,12 @@ async function sendFlowOutcome(chatId: string, senderName: string | undefined, o
     logMessage(chatId, "out", filled);
   }
   setFlowNode(chatId, o.node);
+  if (o.entered.length) setNextCardAt(chatId, o.waitMin ? Date.now() + o.waitMin * 60_000 : undefined);
+  else {
+    // They wrote during a pause and got an answer: the waiting card still comes, but not right on top of it.
+    const at = nextCardAt(chatId);
+    if (at) setNextCardAt(chatId, Math.max(Date.parse(at), Date.now() + 60_000));
+  }
   if (o.question) await askManagerFor(chatId, senderName)(o.question);
   if (o.human) await alertManager({ chatId, senderName, notifyHuman }, o.human);
 }
@@ -546,6 +552,52 @@ async function sendFollowUp(chatId: string, n: number, senderName?: string): Pro
   }
 }
 
+// «Схема»: cards behind an arrow with a pause ("через 2 минуты") go out when the pause is over. A chat
+// with an unanswered message is answered first. Waiting cards nobody could send for a day are dropped.
+const NEXT_CARDS_EVERY_MS = 10_000;
+const NEXT_CARD_GIVE_UP_MS = 24 * HOUR;
+const nextCardFailures = new Map<string, number>();
+
+async function sendNextCards(): Promise<void> {
+  if (!getSettings().botEnabled || getSettings().scriptMode !== "flow") return;
+  const due = dueNextCards();
+  if (!due.length || (await wa.getStatus().catch(() => undefined))?.status !== "CONNECTED") return;
+  for (const { chat_id: chatId, name } of due) {
+    if (replyTimers.has(chatId) || queues.has(chatId) || waitingChats.has(chatId)) continue;
+    if (!(await botMayReply(chatId))) continue;
+    void oneCustomerAtATime(chatId, () => runInChatQueue(chatId, () => sendNextCard(chatId, name ?? undefined)));
+  }
+}
+
+async function sendNextCard(chatId: string, senderName?: string): Promise<void> {
+  // Check again inside the queue: the student may have written, or a manager paused the chat.
+  const at = nextCardAt(chatId);
+  if (!at || Date.parse(at) > Date.now() || getSettings().scriptMode !== "flow" || !(await botMayReply(chatId))) return;
+  if (Date.now() - Date.parse(at) > NEXT_CARD_GIVE_UP_MS) return setNextCardAt(chatId, undefined);
+  const history: Turn[] = recentHistory(chatId, MAX_HISTORY).map((m) => ({
+    role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
+    text: m.text,
+  }));
+  if (history.at(-1)?.role === "user") return reply(chatId, senderName);
+  try {
+    const outcome = advanceFlow({ flow: readFlow(), node: flowNodeOf(chatId), history, lead: leadFacts(chatId) });
+    if (!outcome) return setNextCardAt(chatId, undefined); // the arrow was removed from the map
+    await sendFlowOutcome(chatId, senderName, outcome);
+    nextCardFailures.delete(chatId);
+    console.log(`[flow] ${chatId}: next card after a pause (${outcome.entered.join(", ")})`);
+  } catch (err) {
+    const n = (nextCardFailures.get(chatId) ?? 0) + 1;
+    console.error(`[flow] next card to ${chatId} failed (attempt ${n})`, err);
+    if (n < MAX_ATTEMPTS) {
+      nextCardFailures.set(chatId, n);
+      return setNextCardAt(chatId, Date.now() + n * 60_000);
+    }
+    nextCardFailures.delete(chatId);
+    setNextCardAt(chatId, undefined);
+    await notifyHuman(`Бот не смог отправить следующую карточку клиенту ${prettyPhone(chatId)}. Напишите вручную.${chatLink(chatId)}`);
+  }
+}
+
 /** Links to the test bot carry {ref}: the student's personal code, so the result finds this chat. */
 function withTestRef(chatId: string, text: string): string {
   return text.includes("{ref}") ? text.replaceAll("{ref}", testRefFor(chatId)) : text;
@@ -667,6 +719,7 @@ setTimeout(() => {
   };
   void run();
   setInterval(run, CATCH_UP_EVERY_MS);
+  setInterval(() => void sendNextCards().catch((err) => console.error("[flow] next cards failed", err)), NEXT_CARDS_EVERY_MS);
 }, 30_000);
 
 // Baileys reconnects by itself; WAHA gives up after a long outage and needs a restart.

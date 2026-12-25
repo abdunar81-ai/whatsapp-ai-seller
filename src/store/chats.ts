@@ -146,7 +146,7 @@ export function findChatForResult(ref?: string, phone?: string): { chatId: strin
 
 /** Start the bot's memory over for this chat (the message log is kept). */
 export function resetHistory(chatId: string): void {
-  db.prepare("UPDATE chats SET history_from = ?, followup_count = 0, followup_at = NULL, flow_node = NULL WHERE chat_id = ?").run(now(), chatId);
+  db.prepare("UPDATE chats SET history_from = ?, followup_count = 0, followup_at = NULL, flow_node = NULL, flow_next_at = NULL WHERE chat_id = ?").run(now(), chatId);
 }
 
 /** The most recent messages the bot should remember, oldest first. */

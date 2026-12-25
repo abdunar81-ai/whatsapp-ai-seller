@@ -1,7 +1,9 @@
 // «Схема»: the sales script as a map of cards and arrows. Uses $, esc, api, toast, time, navigate,
 // STAGE_LABELS from app.js. The bot walks the saved map only when «Схема» is switched on for students.
 const FLOW_TYPES = { question: "Вопрос", message: "Сообщение", reminder: "Напоминание", handoff: "Передача менеджеру", end: "Финал" };
-const FLOW_KINDS = { answer: "По ответу ученика", auto: "Сразу после сообщения", silence: "Если ученик молчит (7 часов)" };
+const FLOW_KINDS = { answer: "По ответу ученика", auto: "После сообщения, не дожидаясь ответа", silence: "Если ученик молчит (7 часов)" };
+const FLOW_DELAYS = { 0: "Сразу", 1: "Через 1 минуту", 2: "Через 2 минуты", 5: "Через 5 минут", 10: "Через 10 минут", own: "Своё время" };
+const delayOf = (e) => (e.kind === "auto" && e.delayMin) || 0;
 const F = { flow: null, mode: "text", files: [], sel: null, arrow: null, dirty: false, view: { x: 40, y: 40, k: 1 }, test: null, fitted: false };
 const flowNode = (id) => F.flow.nodes.find((n) => n.id === id);
 const newId = (p) => p + Math.random().toString(36).slice(2, 9);
@@ -117,11 +119,12 @@ function drawLines(ghost) {
     const bend = Math.max(40, Math.min(160, Math.abs(y2 - y1) / 2));
     const sel = F.arrow === e.id ? " sel" : "";
     svg += `<path class="${e.kind}${sel}" marker-end="url(#fa)" d="M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}"/>`;
-    if (!e.label) continue;
+    const caption = [delayOf(e) ? `⏱ ${delayOf(e)} мин` : "", e.label].filter(Boolean).join(" · ");
+    if (!caption) continue;
     const label = document.createElement("div");
     label.className = `flow-label ${e.kind}${sel}`;
     label.dataset.edge = e.id;
-    label.textContent = e.label;
+    label.textContent = caption;
     world.append(label);
     // The middle of the curve, moved along it while it would cover another label.
     const w = label.offsetWidth, h = label.offsetHeight;
@@ -324,6 +327,9 @@ function renderSide() {
         <label>К карточке <select data-e="to">${options(others, e.to)}</select></label>
         <label>Когда <select data-e="kind">${options(FLOW_KINDS, e.kind)}</select></label>
         ${e.kind === "answer" ? `<label>Условие для ИИ <textarea data-e="when" placeholder="Напр.: ученик учится в 10 или 11 классе и выбрал био-хим">${esc(e.when)}</textarea></label>` : ""}
+        ${e.kind === "auto" ? `<label>Отправить <select data-e="delay">${options(FLOW_DELAYS, delayOf(e) in FLOW_DELAYS ? String(delayOf(e)) : "own")}</select></label>` : ""}
+        ${e.kind === "auto" && !(delayOf(e) in FLOW_DELAYS) ? `<label>Через сколько минут <input data-e="delayMin" type="number" min="1" max="180" value="${delayOf(e)}" /></label>` : ""}
+        ${delayOf(e) ? '<p class="muted small">Если ученик напишет во время паузы, бот сначала ответит ему, а карточка придёт после.</p>' : ""}
         <label>Подпись на схеме <input data-e="label" value="${esc(e.label)}" maxlength="60" /></label>
         <div><button type="button" class="btn ghost danger" data-act="del-edge">Удалить стрелку</button></div></div>`,
       )
@@ -340,14 +346,17 @@ $("#flow-side").addEventListener("input", (e) => {
     if (n === "file") card.files = v ? [v, ...card.files.slice(1)] : [];
     else card[n] = v;
   } else if (field) {
-    F.flow.edges.find((x) => x.id === e.target.closest(".flow-arrow").dataset.edge)[field] = v;
+    const edge = F.flow.edges.find((x) => x.id === e.target.closest(".flow-arrow").dataset.edge);
+    if (field === "delay") edge.delayMin = v === "own" ? 3 : Number(v);
+    else if (field === "delayMin") edge.delayMin = Math.round(Number(v)) || 0;
+    else edge[field] = v;
   } else return;
   setDirty(true);
   if (n || field) drawFlow();
 });
 $("#flow-side").addEventListener("change", (e) => {
   // These change what the panel itself shows.
-  if (["kind"].includes(e.target.dataset.e) || e.target.dataset.n === "type") renderSide();
+  if (["kind", "delay", "delayMin"].includes(e.target.dataset.e) || e.target.dataset.n === "type") renderSide();
 });
 $("#flow-side").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
@@ -447,9 +456,10 @@ async function flowSay(text) {
   t.busy = true;
   renderSide();
   try {
-    const { outcome: o } = await api("flow/test", { method: "POST", body: { flow: F.flow, node: t.node, lead: t.lead, history: t.history, silence: !text } });
+    const ask = (extra) => api("flow/test", { method: "POST", body: { flow: F.flow, node: t.node, lead: t.lead, history: t.history, ...extra } });
+    let { outcome: o } = await ask({ silence: !text });
     if (!o) t.log.push({ where: "Напоминания нет: у этой карточки нет стрелки «если молчит»" });
-    else {
+    while (o) {
       const { tags = [], removeTags = [], ...facts } = o.lead;
       for (const [k, v] of Object.entries(facts)) if (v) t.lead[k] = v;
       t.lead.tags = [...new Set([...(t.lead.tags ?? []), ...tags])].filter((x) => !removeTags.includes(x));
@@ -463,6 +473,9 @@ async function flowSay(text) {
       t.log.push({ where: path.length ? `→ ${path.join(" → ")}` : `Остался на «${flowNode(o.node)?.title}»` });
       if (o.question) t.log.push({ where: `Вопрос менеджеру: ${o.question}` });
       if (o.human) t.log.push({ where: `Менеджер получит уведомление: ${o.human}` });
+      if (!o.waitMin) break;
+      t.log.push({ where: `⏱ Пауза ${o.waitMin} мин (здесь не ждём)` });
+      o = (await ask({ next: true })).outcome;
     }
   } catch (err) {
     if (text) t.history.pop();

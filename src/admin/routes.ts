@@ -33,7 +33,7 @@ import {
   updateKnowledge,
 } from "../store/questions.js";
 import { voiceEnabled } from "../ai/transcribe.js";
-import { remindFlow, runFlow } from "../ai/flow.js";
+import { advanceFlow, remindFlow, runFlow } from "../ai/flow.js";
 import { clearFlowNodes, listFlowVersions, parseFlow, readFlow, readFlowVersion, writeFlow } from "../store/flow.js";
 import { readMedia } from "../media.js";
 import { lidPhones, phoneFor } from "../store/phones.js";
@@ -292,6 +292,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
       const node = req.body?.node ? String(req.body.node) : undefined;
       const lead = (req.body?.lead ?? {}) as LeadData;
       const history = cleanTurns(req.body?.history);
+      if (req.body?.next) return { outcome: advanceFlow({ flow, node, lead, history }) ?? null };
       if (req.body?.silence) return { outcome: remindFlow({ flow, node, lead, history }) ?? null };
       return { outcome: await runFlow({ flow, chatId: "test:admin", node, history, lead }) };
     }),
