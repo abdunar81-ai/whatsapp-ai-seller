@@ -9,7 +9,7 @@ import { LEAD_STAGES } from "./leads.js";
  * «Схема»: the sales script as a map. A card is a message the bot sends word for word; an arrow says
  * when the chat moves to the next card. src/ai/flow.ts walks it.
  */
-const MAX_DELAY_MIN = 180;
+const MAX_DELAY_SEC = 180 * 60;
 const id = z.string().regex(/^[\w-]{1,40}$/);
 const nodeSchema = z.object({
   id,
@@ -23,16 +23,19 @@ const nodeSchema = z.object({
   stage: z.union([z.literal(""), z.enum(LEAD_STAGES)]), // lead stage set on arrival
   files: z.array(z.string().max(200)).max(5), // library files sent before the text
 });
-const edgeSchema = z.object({
+const edgeFields = z.object({
   id,
   from: id,
   to: id,
   kind: z.enum(["answer", "auto", "silence"]), // the AI picks it by `when` / at once / no reply for hours
   label: z.string().max(60),
   when: z.string().max(600),
-  // "auto" arrows only: minutes to wait before the next card (none = at once)
-  delayMin: z.number().int("Пауза — целое число минут").min(0).max(MAX_DELAY_MIN, `Пауза — не больше ${MAX_DELAY_MIN} минут`).optional(),
+  // "auto" arrows only: seconds to wait before the next card (none = at once)
+  delaySec: z.number().int("Пауза — целое число секунд").min(0).max(MAX_DELAY_SEC, `Пауза — не больше ${MAX_DELAY_SEC / 60} минут`).optional(),
+  delayMin: z.number().min(0).max(MAX_DELAY_SEC / 60, `Пауза — не больше ${MAX_DELAY_SEC / 60} минут`).optional(),
 });
+// Pauses were first saved in whole minutes: old maps, and panels opened before the change, still send those.
+const edgeSchema = edgeFields.transform(({ delayMin, ...e }) => (delayMin === undefined ? e : { ...e, delaySec: Math.round(delayMin * 60) }));
 const flowSchema = z.object({
   info: z.string().max(20_000),
   language: z.enum(["kk", "auto"]),
@@ -116,6 +119,11 @@ export function clearFlowNodes(): void {
 
 export function setFlowNode(chatId: string, node: string): void {
   db.prepare("UPDATE chats SET flow_node = ? WHERE chat_id = ?").run(node, chatId);
+}
+
+/** Seconds the bot waits on this card before the next one goes out by itself (0: at once, or there is none). */
+export function pauseAfter(flow: Flow, node: string): number {
+  return flow.edges.find((e) => e.from === node && e.kind === "auto")?.delaySec ?? 0;
 }
 
 /** When this chat's next card goes out by itself; undefined if none is waiting. */

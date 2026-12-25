@@ -35,8 +35,8 @@ export interface FlowOutcome {
   /** Cards entered on this turn, in order. */
   entered: string[];
   messages: string[];
-  /** The next card goes out by itself after this many minutes. */
-  waitMin?: number;
+  /** The next card goes out by itself after this many seconds. */
+  waitSec?: number;
   /** Library files to send before the messages. */
   files: string[];
   lead: LeadData & { removeTags?: string[] };
@@ -166,7 +166,7 @@ export function fillCard(text: string, lead: LeadData): string {
 }
 
 /** Enter a card and every card behind an "at once" arrow, up to the first arrow with a pause. */
-function enter(flow: Flow, first: string, lead: LeadData, russian: boolean): Pick<FlowOutcome, "node" | "entered" | "messages" | "files" | "stage" | "human" | "waitMin"> {
+function enter(flow: Flow, first: string, lead: LeadData, russian: boolean): Pick<FlowOutcome, "node" | "entered" | "messages" | "files" | "stage" | "human" | "waitSec"> {
   const out = { node: first, entered: [] as string[], messages: [] as string[], files: [] as string[] } as ReturnType<typeof enter>;
   for (let id: string | undefined = first; id; ) {
     const card = flow.nodes.find((n) => n.id === id);
@@ -178,8 +178,8 @@ function enter(flow: Flow, first: string, lead: LeadData, russian: boolean): Pic
     if (card.stage) out.stage = card.stage;
     if (card.type === "handoff") out.human = `Схема: карточка «${card.title}»`;
     const next: FlowEdge | undefined = arrowsOf(flow, id, "auto")[0];
-    if (next?.delayMin) {
-      out.waitMin = next.delayMin;
+    if (next?.delaySec) {
+      out.waitSec = next.delaySec;
       break;
     }
     id = next?.to;

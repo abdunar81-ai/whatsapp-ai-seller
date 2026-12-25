@@ -135,6 +135,11 @@ main:has(#flow-view:not(.hidden)):has([data-panel="tuning"]:not(.hidden)) { max-
 .flow-side select { width: 100%; }
 .flow-arrow { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .flow-arrow.sel { border-color: var(--accent); }
+.flow-pause { display: flex; flex-direction: column; gap: 5px; }
+.flow-pause b { font-weight: 500; }
+.flow-pause p { margin: 0; }
+.flow-pause .row label { flex-direction: row; align-items: center; gap: 6px; }
+.flow-pause input { width: 76px; }
 .flow-side .bubbles { flex: 1; min-height: 200px; }
 .flow-side .where { font-size: 12px; color: var(--muted); align-self: center; text-align: center; }
 @media (max-width: 1000px) { .flow-body { grid-template-columns: 1fr; height: auto; } .flow-canvas { height: 60vh; } .flow-side { border-left: 0; border-top: 1px solid var(--line); max-height: none; } }

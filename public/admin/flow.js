@@ -2,8 +2,8 @@
 // STAGE_LABELS from app.js. The bot walks the saved map only when «Схема» is switched on for students.
 const FLOW_TYPES = { question: "Вопрос", message: "Сообщение", reminder: "Напоминание", handoff: "Передача менеджеру", end: "Финал" };
 const FLOW_KINDS = { answer: "По ответу ученика", auto: "После сообщения, не дожидаясь ответа", silence: "Если ученик молчит (7 часов)" };
-const FLOW_DELAYS = { 0: "Сразу", 1: "Через 1 минуту", 2: "Через 2 минуты", 5: "Через 5 минут", 10: "Через 10 минут", own: "Своё время" };
-const delayOf = (e) => (e.kind === "auto" && e.delayMin) || 0;
+const delayOf = (e) => (e.kind === "auto" && e.delaySec) || 0; // seconds
+const delayText = (s) => [s >= 60 && `${Math.floor(s / 60)} мин`, s % 60 && `${s % 60} сек`].filter(Boolean).join(" ");
 const F = { flow: null, mode: "text", files: [], sel: null, arrow: null, dirty: false, view: { x: 40, y: 40, k: 1 }, test: null, fitted: false };
 const flowNode = (id) => F.flow.nodes.find((n) => n.id === id);
 const newId = (p) => p + Math.random().toString(36).slice(2, 9);
@@ -119,7 +119,7 @@ function drawLines(ghost) {
     const bend = Math.max(40, Math.min(160, Math.abs(y2 - y1) / 2));
     const sel = F.arrow === e.id ? " sel" : "";
     svg += `<path class="${e.kind}${sel}" marker-end="url(#fa)" d="M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}"/>`;
-    const caption = [delayOf(e) ? `⏱ ${delayOf(e)} мин` : "", e.label].filter(Boolean).join(" · ");
+    const caption = [delayOf(e) ? `⏱ ${delayText(delayOf(e))}` : "", e.label].filter(Boolean).join(" · ");
     if (!caption) continue;
     const label = document.createElement("div");
     label.className = `flow-label ${e.kind}${sel}`;
@@ -327,9 +327,14 @@ function renderSide() {
         <label>К карточке <select data-e="to">${options(others, e.to)}</select></label>
         <label>Когда <select data-e="kind">${options(FLOW_KINDS, e.kind)}</select></label>
         ${e.kind === "answer" ? `<label>Условие для ИИ <textarea data-e="when" placeholder="Напр.: ученик учится в 10 или 11 классе и выбрал био-хим">${esc(e.when)}</textarea></label>` : ""}
-        ${e.kind === "auto" ? `<label>Отправить <select data-e="delay">${options(FLOW_DELAYS, delayOf(e) in FLOW_DELAYS ? String(delayOf(e)) : "own")}</select></label>` : ""}
-        ${e.kind === "auto" && !(delayOf(e) in FLOW_DELAYS) ? `<label>Через сколько минут <input data-e="delayMin" type="number" min="1" max="180" value="${delayOf(e)}" /></label>` : ""}
-        ${delayOf(e) ? '<p class="muted small">Если ученик напишет во время паузы, бот сначала ответит ему, а карточка придёт после.</p>' : ""}
+        ${
+          e.kind === "auto"
+            ? `<div class="flow-pause"><b>Пауза перед отправкой</b>
+          <div class="row"><label><input data-e="min" type="number" min="0" max="180" inputmode="numeric" value="${Math.floor(delayOf(e) / 60)}" /> мин</label>
+          <label><input data-e="sec" type="number" min="0" max="59" inputmode="numeric" value="${delayOf(e) % 60}" /> сек</label></div>
+          <p class="muted small">0 мин 0 сек — сразу. Если ученик напишет во время паузы, бот сначала ответит ему, а карточка придёт после.</p></div>`
+            : ""
+        }
         <label>Подпись на схеме <input data-e="label" value="${esc(e.label)}" maxlength="60" /></label>
         <div><button type="button" class="btn ghost danger" data-act="del-edge">Удалить стрелку</button></div></div>`,
       )
@@ -337,6 +342,7 @@ function renderSide() {
     <div class="row between"><button type="button" class="btn" data-act="add-edge" ${Object.keys(others).length ? "" : "disabled"}>+ Стрелка</button>
     ${n.id === "start" ? "" : '<button type="button" class="btn danger" data-act="del-node">Удалить карточку</button>'}</div>`;
 }
+const pauseInputs = (el) => ["min", "sec"].map((f) => el.closest(".flow-pause").querySelector(`[data-e="${f}"]`));
 $("#flow-side").addEventListener("input", (e) => {
   const { g, n, e: field } = e.target.dataset;
   const v = e.target.value;
@@ -347,16 +353,26 @@ $("#flow-side").addEventListener("input", (e) => {
     else card[n] = v;
   } else if (field) {
     const edge = F.flow.edges.find((x) => x.id === e.target.closest(".flow-arrow").dataset.edge);
-    if (field === "delay") edge.delayMin = v === "own" ? 3 : Number(v);
-    else if (field === "delayMin") edge.delayMin = Math.round(Number(v)) || 0;
+    if (field === "min" || field === "sec") {
+      const [min, sec] = pauseInputs(e.target).map((i) => Math.max(0, Math.round(Number(i.value)) || 0));
+      edge.delaySec = min * 60 + sec;
+    }
     else edge[field] = v;
   } else return;
   setDirty(true);
   if (n || field) drawFlow();
 });
 $("#flow-side").addEventListener("change", (e) => {
+  const field = e.target.dataset.e;
   // These change what the panel itself shows.
-  if (["kind", "delay", "delayMin"].includes(e.target.dataset.e) || e.target.dataset.n === "type") renderSide();
+  if (field === "kind" || e.target.dataset.n === "type") renderSide();
+  else if (field === "min" || field === "sec") {
+    // Tidy up in place (90 сек → 1 мин 30 сек, empty → 0): a redraw would throw the cursor out of the other field.
+    const edge = F.flow.edges.find((x) => x.id === e.target.closest(".flow-arrow").dataset.edge);
+    const [min, sec] = pauseInputs(e.target);
+    min.value = Math.floor(delayOf(edge) / 60);
+    sec.value = delayOf(edge) % 60;
+  }
 });
 $("#flow-side").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
@@ -473,8 +489,8 @@ async function flowSay(text) {
       t.log.push({ where: path.length ? `→ ${path.join(" → ")}` : `Остался на «${flowNode(o.node)?.title}»` });
       if (o.question) t.log.push({ where: `Вопрос менеджеру: ${o.question}` });
       if (o.human) t.log.push({ where: `Менеджер получит уведомление: ${o.human}` });
-      if (!o.waitMin) break;
-      t.log.push({ where: `⏱ Пауза ${o.waitMin} мин (здесь не ждём)` });
+      if (!o.waitSec) break;
+      t.log.push({ where: `⏱ Пауза ${delayText(o.waitSec)} (здесь не ждём)` });
       o = (await ask({ next: true })).outcome;
     }
   } catch (err) {

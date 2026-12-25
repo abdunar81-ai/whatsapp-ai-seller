@@ -22,7 +22,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getSettings } from "./store/settings.js";
 import { phoneFor } from "./store/phones.js";
-import { dueNextCards, flowNodeOf, nextCardAt, readFlow, setFlowNode, setNextCardAt } from "./store/flow.js";
+import { dueNextCards, flowNodeOf, nextCardAt, pauseAfter, readFlow, setFlowNode, setNextCardAt } from "./store/flow.js";
 import { findLibrary } from "./store/library.js";
 import { createQuestion, openQuestionsFor } from "./store/questions.js";
 import { getLead, leadFacts, upsertLead } from "./store/leads.js";
@@ -335,7 +335,7 @@ function scheduleReply(chatId: string, senderName?: string, delay = REPLY_DELAY_
     chatId,
     setTimeout(() => {
       replyTimers.delete(chatId);
-      void oneCustomerAtATime(chatId, () => runInChatQueue(chatId, () => reply(chatId, senderName)));
+      void customerTurn(chatId, senderName, () => reply(chatId, senderName));
     }, delay),
   );
 }
@@ -360,11 +360,12 @@ async function sendFlowOutcome(chatId: string, senderName: string | undefined, o
     logMessage(chatId, "out", filled);
   }
   setFlowNode(chatId, o.node);
-  if (o.entered.length) setNextCardAt(chatId, o.waitMin ? Date.now() + o.waitMin * 60_000 : undefined);
+  if (o.entered.length) setNextCardAt(chatId, o.waitSec ? Date.now() + o.waitSec * 1000 : undefined);
   else {
     // They wrote during a pause and got an answer: the waiting card still comes, but not right on top of it.
     const at = nextCardAt(chatId);
-    if (at) setNextCardAt(chatId, Math.max(Date.parse(at), Date.now() + 60_000));
+    const after = Math.min(60, pauseAfter(readFlow(), o.node)) * 1000;
+    if (at) setNextCardAt(chatId, Math.max(Date.parse(at), Date.now() + after));
   }
   if (o.question) await askManagerFor(chatId, senderName)(o.question);
   if (o.human) await alertManager({ chatId, senderName, notifyHuman }, o.human);
@@ -495,7 +496,7 @@ async function followUps(): Promise<void> {
     if (!n || replyTimers.has(c.chat_id) || queues.has(c.chat_id) || waitingChats.has(c.chat_id)) continue;
     if (await isStaffChat(c.chat_id)) continue;
     if (!(await botMayReply(c.chat_id))) continue;
-    void oneCustomerAtATime(c.chat_id, () => runInChatQueue(c.chat_id, () => sendFollowUp(c.chat_id, n, c.name ?? undefined)));
+    void customerTurn(c.chat_id, c.name ?? undefined, () => sendFollowUp(c.chat_id, n, c.name ?? undefined));
     // One reminder per run (every 5 minutes): a burst of messages to many numbers can get the
     // WhatsApp number flagged as spam.
     return;
@@ -552,11 +553,37 @@ async function sendFollowUp(chatId: string, n: number, senderName?: string): Pro
   }
 }
 
-// «Схема»: cards behind an arrow with a pause ("через 2 минуты") go out when the pause is over. A chat
-// with an unanswered message is answered first. Waiting cards nobody could send for a day are dropped.
+// «Схема»: cards behind an arrow with a pause ("1 мин 30 сек") go out when the pause is over. A chat with
+// an unanswered message is answered first. Waiting cards nobody could send for a day are dropped.
+// Short pauses are waited out within the chat's turn, or a "1 second" would grow by the time spent in
+// line; longer ones give the turn away and set a timer. The regular check picks up what a restart, a
+// lost connection or a manager's pause left waiting.
+const SHORT_PAUSE_MS = 10_000;
+const HOLD_TURN_MS = 30_000; // all short pauses of one turn together: other students are waiting
 const NEXT_CARDS_EVERY_MS = 10_000;
 const NEXT_CARD_GIVE_UP_MS = 24 * HOUR;
 const nextCardFailures = new Map<string, number>();
+
+/** One chat's turn: do the job, then send the cards that follow it after short pauses. */
+function customerTurn(chatId: string, senderName: string | undefined, job: () => Promise<void>): Promise<void> {
+  return oneCustomerAtATime(chatId, async () => {
+    await runInChatQueue(chatId, job);
+    for (let held = 0; ; ) {
+      const at = nextCardAt(chatId);
+      if (!at) return;
+      const wait = Math.max(0, Date.parse(at) - Date.now()) + 20;
+      if (wait > SHORT_PAUSE_MS || held + wait > HOLD_TURN_MS) {
+        setTimeout(() => void sendNextCards().catch((err) => console.error("[flow] next cards failed", err)), wait);
+        return;
+      }
+      await sleep(wait); // outside the chat's queue, so a message that comes now is still saved
+      held += wait;
+      if (replyTimers.has(chatId)) return; // they wrote: the answer goes first, in its own turn
+      await runInChatQueue(chatId, () => sendNextCard(chatId, senderName));
+      if (nextCardAt(chatId) === at) return; // not sent (e.g. a manager paused the chat): the regular check goes on
+    }
+  });
+}
 
 async function sendNextCards(): Promise<void> {
   if (!getSettings().botEnabled || getSettings().scriptMode !== "flow") return;
@@ -565,20 +592,22 @@ async function sendNextCards(): Promise<void> {
   for (const { chat_id: chatId, name } of due) {
     if (replyTimers.has(chatId) || queues.has(chatId) || waitingChats.has(chatId)) continue;
     if (!(await botMayReply(chatId))) continue;
-    void oneCustomerAtATime(chatId, () => runInChatQueue(chatId, () => sendNextCard(chatId, name ?? undefined)));
+    void customerTurn(chatId, name ?? undefined, () => sendNextCard(chatId, name ?? undefined));
   }
 }
 
 async function sendNextCard(chatId: string, senderName?: string): Promise<void> {
   // Check again inside the queue: the student may have written, or a manager paused the chat.
+  if (replyTimers.has(chatId) || !(await botMayReply(chatId))) return;
   const at = nextCardAt(chatId);
-  if (!at || Date.parse(at) > Date.now() || getSettings().scriptMode !== "flow" || !(await botMayReply(chatId))) return;
-  if (Date.now() - Date.parse(at) > NEXT_CARD_GIVE_UP_MS) return setNextCardAt(chatId, undefined);
+  if (at && Date.now() - Date.parse(at) > NEXT_CARD_GIVE_UP_MS) return setNextCardAt(chatId, undefined);
   const history: Turn[] = recentHistory(chatId, MAX_HISTORY).map((m) => ({
     role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
     text: m.text,
   }));
+  // Also when the card is no longer due: their reply may have been left to this turn.
   if (history.at(-1)?.role === "user") return reply(chatId, senderName);
+  if (!at || Date.parse(at) > Date.now() || getSettings().scriptMode !== "flow") return;
   try {
     const outcome = advanceFlow({ flow: readFlow(), node: flowNodeOf(chatId), history, lead: leadFacts(chatId) });
     if (!outcome) return setNextCardAt(chatId, undefined); // the arrow was removed from the map
