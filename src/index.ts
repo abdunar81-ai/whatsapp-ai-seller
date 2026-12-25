@@ -377,7 +377,14 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
   await wa.setTyping(chatId, true);
   try {
     if (getSettings().scriptMode === "flow") {
-      const outcome = await runFlow({ flow: readFlow(), chatId, node: flowNodeOf(chatId), history, lead: leadFacts(chatId) });
+      const outcome = await runFlow({
+        flow: readFlow(),
+        chatId,
+        node: flowNodeOf(chatId),
+        history,
+        lead: leadFacts(chatId),
+        reset: Boolean(getChat(chatId)?.history_from),
+      });
       await sendFlowOutcome(chatId, senderName, outcome);
       failures.delete(chatId);
       return;

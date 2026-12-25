@@ -26,6 +26,8 @@ export interface FlowInput {
   node?: string;
   history: Turn[];
   lead: LeadData;
+  /** The chat's memory was reset: the saved lead is from before, so it must not answer the cards' questions. */
+  reset?: boolean;
 }
 
 export interface FlowOutcome {
@@ -208,7 +210,8 @@ export async function runFlow(input: FlowInput): Promise<FlowOutcome> {
       ? `Arrows${secondChance ? " (this card is final: pick one ONLY if the customer now clearly corrects what they said earlier, e.g. another grade or other subjects)" : ""}:\n` +
         arrows.map((e) => `- ${e.id} -> "${title(e.to)}": ${e.when}`).join("\n")
       : 'No arrows: "stay" is the only choice.',
-    `Known about the customer: ${JSON.stringify({ ...input.lead, tags: undefined })}`,
+    // After a reset only what the customer has written since then counts; managers still see the old lead.
+    !input.reset && `Known about the customer: ${JSON.stringify({ ...input.lead, tags: undefined })}`,
     `Their labels: ${tags.join(", ") || "none"}. Labels in use: ${inUse.join(", ") || "none"}.`,
   ]
     .filter(Boolean)
