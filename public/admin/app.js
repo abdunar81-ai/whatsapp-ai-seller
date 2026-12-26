@@ -137,9 +137,9 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- routing ----------
 // URLs: /admin/overview, /admin/chats, /admin/chats/<chat id>, /admin/leads?stage=<stage>,
-//       /admin/export, /admin/tuning, /admin/tuning/flow, /admin/whatsapp, /admin/server
-const TABS = ["overview", "chats", "export", "calendar", "leads", "questions", "tuning", "whatsapp", "server"];
-const TAB_TITLES = { overview: "Обзор", chats: "Чаты", export: "Выгрузка", calendar: "Календарь", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
+//       /admin/handed, /admin/export, /admin/tuning, /admin/tuning/flow, /admin/whatsapp, /admin/server
+const TABS = ["overview", "chats", "export", "calendar", "leads", "handed", "questions", "tuning", "whatsapp", "server"];
+const TAB_TITLES = { overview: "Обзор", chats: "Чаты", export: "Выгрузка", calendar: "Календарь", leads: "Заявки", handed: "Переданы менеджеру", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
 const BASE = "/admin";
 let currentTab = "overview";
 const loaders = {};
@@ -187,6 +187,8 @@ function applyRoute() {
   } else if (r.tab === "leads") {
     $("#lead-filter").value = r.stage;
     loaders.leads();
+  } else if (r.tab === "handed") {
+    loaders.handed();
   } else if (r.tab === "tuning") {
     if (tabChanged || !loaded.has(r.tab)) loaders.tuning();
     showScriptView(r.view); // flow.js
@@ -805,6 +807,11 @@ $("#lead-filter").addEventListener("change", () => {
 
 $("#lead-tag-filter").addEventListener("change", () => renderLeads());
 
+const stageSelect = (l) =>
+  `<select data-lead="${esc(l.chatId)}">${Object.entries(STAGE_LABELS)
+    .map(([k, v]) => `<option value="${k}" ${k === l.stage ? "selected" : ""}>${v}</option>`)
+    .join("")}</select>`;
+
 function renderLeads() {
   const f = $("#lead-filter").value;
   const tagSel = $("#lead-tag-filter");
@@ -816,10 +823,6 @@ function renderLeads() {
     .map(([t, n]) => `<option value="${esc(t)}" ${t === tag ? "selected" : ""}>${esc(t)} (${n})</option>`)
     .join("")}`;
   const rows = leads.filter((l) => (!f || l.stage === f) && (!tag || (l.tags ?? []).includes(tag)));
-  const stageSelect = (l) =>
-    `<select data-lead="${esc(l.chatId)}">${Object.entries(STAGE_LABELS)
-      .map(([k, v]) => `<option value="${k}" ${k === l.stage ? "selected" : ""}>${v}</option>`)
-      .join("")}</select>`;
   $("#leads-table").innerHTML = `
     <tr><th>Имя</th><th>Телефон</th><th>Класс</th><th>Предметы</th><th>Специальность</th><th>Цель (балл)</th><th>Телефон родителя</th><th>Оплата</th><th>Метки ИИ</th><th>Этап</th><th>Обновлено</th></tr>
     ${rows
@@ -831,7 +834,7 @@ function renderLeads() {
       )
       .join("") || '<tr><td colspan="11" class="muted">Пока нет заявок.</td></tr>'}`;
 }
-$("#leads-table").addEventListener("change", async (e) => {
+async function changeStage(e) {
   const id = e.target.dataset?.lead;
   if (!id) return;
   try {
@@ -840,11 +843,43 @@ $("#leads-table").addEventListener("change", async (e) => {
   } catch (err) {
     toast(err.message);
   }
-});
+}
+$("#leads-table").addEventListener("change", changeStage);
 loaders.leads = async () => {
   leads = await api("leads");
   renderLeads();
 };
+
+// ---------- handed over to a manager ----------
+loaders.handed = async () => {
+  const rows = (await api("leads")).filter((l) => l.stage === "handed_over");
+  $("#handed-count").textContent = rows.length;
+  // What the student told the bot, one fact per line (the AI sometimes saves a list as '["…"]').
+  const facts = (l) =>
+    [l.startedPrep, l.priorities, l.notes]
+      .filter(Boolean)
+      .map((t) => `<div>${esc(String(t).replace(/^\["?|"?\]$/g, "").replace(/","/g, "; "))}</div>`)
+      .join("");
+  $("#handed-table").innerHTML = `
+    <tr><th>Имя</th><th>Телефон</th><th>Этап</th><th>Класс</th><th>Предметы</th><th>Результат теста</th><th>Специальность</th><th>Что рассказал ученик</th></tr>
+    ${rows
+      .map(
+        (l) => `<tr>
+          <td><a href="${BASE}/chats/${chatPath(l.chatId)}" data-chat="${esc(l.chatId)}">${esc(l.name || l.whatsappName || "Без имени")}</a><div class="muted nowrap" title="Последнее обновление">${time(l.updatedAt)}</div></td>
+          <td class="nowrap">${esc(phone(l.chatId))}${l.parentPhone ? `<div class="muted">Родитель: ${esc(l.parentPhone)}</div>` : ""}</td>
+          <td>${stageSelect(l)}</td><td>${esc(l.grade)}</td><td>${esc(l.subjects)}</td>
+          <td>${esc(l.testResult)}${l.targetScore ? `<div class="muted">Цель: ${esc(l.targetScore)}</div>` : ""}</td><td>${esc(l.specialty)}</td>
+          <td class="facts">${facts(l)}${l.tags?.length ? `<div class="row wrap-tight">${labelTags(l.tags)}</div>` : ""}</td></tr>`,
+      )
+      .join("") || '<tr><td colspan="8" class="muted">Пока никого не передали менеджеру.</td></tr>'}`;
+};
+$("#handed-table").addEventListener("change", (e) => changeStage(e).then(loaders.handed));
+$("#handed-table").addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-chat]");
+  if (!a || e.metaKey || e.ctrlKey) return; // ⌘/Ctrl-click: a new browser tab
+  e.preventDefault();
+  navigate(`chats/${chatPath(a.dataset.chat)}`);
+});
 
 // ---------- questions & knowledge base ----------
 function setQuestionBadge(n) {

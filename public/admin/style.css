@@ -192,6 +192,9 @@ table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; white-space: nowrap; }
 td select { padding: 4px 6px; }
+td.nowrap, td .nowrap { white-space: nowrap; }
+td.facts { min-width: 220px; max-width: 360px; }
+td.facts div + div { margin-top: 4px; }
 
 /* WhatsApp */
 .wa-status { font-size: 15px; margin: 8px 0 16px; }

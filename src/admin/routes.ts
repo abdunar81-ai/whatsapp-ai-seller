@@ -136,7 +136,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
   app.use("/admin/api", api);
 
   // Panel pages: /admin/chats, /admin/chats/<id>, /admin/leads?stage=..., etc. all load the same app.
-  const PAGES = /^\/admin(\/(overview|export|calendar|chats|leads|questions|tuning|whatsapp|server)(\/[^/]*)?)?\/?$/;
+  const PAGES = /^\/admin(\/(overview|export|calendar|chats|leads|handed|questions|tuning|whatsapp|server)(\/[^/]*)?)?\/?$/;
   app.get(PAGES, (_req, res) => res.sendFile("index.html", { root: "public/admin" }));
 
   api.post("/login", login);
@@ -204,12 +204,14 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
       return upsertLead(String(req.params.id), { stage }).after;
     }),
   );
-  api.get("/leads.csv", (_req, res) => {
+  // ?stage=handed_over: only the leads on that stage
+  api.get("/leads.csv", (req, res) => {
     const cols = [
       "phone", "chatId", "name", "whatsappName", "grade", "subjects", "specialty", "startedPrep", "testResult", "targetScore",
       "priorities", "parentPhone", "paymentPreference", "tags", "stage", "notes", "createdAt", "updatedAt",
     ] as const;
-    const rows = listLeads().map((l) =>
+    const stage = LEAD_STAGES.find((s) => s === req.query.stage);
+    const rows = listLeads().filter((l) => !stage || l.stage === stage).map((l) =>
       cols
         .map((c) =>
           csvEscape(
@@ -219,7 +221,7 @@ export function mountAdmin(app: Express, wa: WhatsAppClient, notifyHuman: (s: st
         .join(","),
     );
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", 'attachment; filename="leads.csv"');
+    res.setHeader("Content-Disposition", `attachment; filename="${stage ?? "leads"}.csv"`);
     res.send("﻿" + [cols.join(","), ...rows].join("\n"));
   });
 
