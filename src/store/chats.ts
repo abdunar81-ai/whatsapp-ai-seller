@@ -77,16 +77,20 @@ export function managerWroteSince(chatId: string, since: string): boolean {
   );
 }
 
+/** Sent when the bot couldn't answer. It is not an answer: the bot comes back to the student later. */
+export const TECH_APOLOGY = "Кешіріңіз, қазір техникалық ақау болып тұр. Менеджер жақын арада жауап береді 🙏";
+export const isTechApology = (m: Pick<MessageRow, "direction" | "text">) => m.direction === "out" && m.text === TECH_APOLOGY;
+
 /** Chats whose latest message (since a history reset) is from the customer and arrived after `since`. */
 export function unansweredChats(since: string): { chat_id: string; name: string | null; last_id: number; last_at: string }[] {
   return db
     .prepare(
       `SELECT c.chat_id, c.name, m.id AS last_id, m.created_at AS last_at
        FROM chats c
-       JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE chat_id = c.chat_id)
+       JOIN messages m ON m.id = (SELECT MAX(id) FROM messages WHERE chat_id = c.chat_id AND NOT (direction = 'out' AND text = ?))
        WHERE m.direction = 'in' AND m.created_at > ? AND m.created_at >= COALESCE(c.history_from, '')`,
     )
-    .all(since) as { chat_id: string; name: string | null; last_id: number; last_at: string }[];
+    .all(TECH_APOLOGY, since) as { chat_id: string; name: string | null; last_id: number; last_at: string }[];
 }
 
 /**

@@ -16,6 +16,8 @@ import {
   quietTestChats,
   recentHistory,
   testRefFor,
+  isTechApology,
+  TECH_APOLOGY,
   unansweredChats,
 } from "./store/chats.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -342,7 +344,33 @@ function scheduleReply(chatId: string, senderName?: string, delay = REPLY_DELAY_
 
 // Replies that failed (AI or WhatsApp errors) are retried a few times before the customer gets an apology.
 const MAX_ATTEMPTS = 3;
-const failures = new Map<string, number>();
+// `service`: Claude itself was unavailable (no credit, overloaded…), so the chat is answered once it is back.
+const failures = new Map<string, { attempts: number; service: boolean }>();
+
+const gaveUpOn = (chatId: string) => (failures.get(chatId)?.attempts ?? 0) >= MAX_ATTEMPTS;
+
+function isServiceDown(err: unknown): boolean {
+  if (!(err instanceof Anthropic.APIError)) return false;
+  const status = err.status as number | undefined; // none: no connection
+  return status === undefined || [401, 402, 403, 408, 429].includes(status) || status >= 500 || /credit balance/i.test(err.message);
+}
+
+/** Claude answered: go back to everyone it failed for while it was down. */
+function answered(chatId: string): void {
+  failures.delete(chatId);
+  const waiting = [...failures].filter(([, f]) => f.service).map(([id]) => id);
+  if (!waiting.length) return;
+  for (const id of waiting) failures.delete(id);
+  console.log(`[bot] Claude is back; ${waiting.length} more chats to answer`);
+  setTimeout(() => void catchUp().catch((err) => console.error("[catch-up] failed", err)), 1000);
+}
+
+/** The chat as the AI sees it. The technical apology is left out: it answered nothing. */
+function chatTurns(chatId: string): Turn[] {
+  return recentHistory(chatId, MAX_HISTORY)
+    .filter((m) => !isTechApology(m))
+    .map((m) => ({ role: m.direction === "in" ? "user" : "assistant", text: m.text, image: m.media ?? undefined }));
+}
 
 /** «Схема» mode: send what the map says, then remember the new place. A failed send leaves the place as it was. */
 async function sendFlowOutcome(chatId: string, senderName: string | undefined, o: FlowOutcome): Promise<void> {
@@ -374,11 +402,7 @@ async function sendFlowOutcome(chatId: string, senderName: string | undefined, o
 /** Answer everything the student has written so far (history includes all their new messages). */
 async function reply(chatId: string, senderName?: string): Promise<void> {
   if (!(await botMayReply(chatId))) return; // a human is handling it
-  const history = recentHistory(chatId, MAX_HISTORY).map((m) => ({
-    role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
-    text: m.text,
-    image: m.media ?? undefined,
-  }));
+  const history = chatTurns(chatId);
   if (history.at(-1)?.role !== "user") return; // already answered (e.g. by a manager)
 
   await wa.setTyping(chatId, true);
@@ -393,7 +417,7 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
         reset: Boolean(getChat(chatId)?.history_from),
       });
       await sendFlowOutcome(chatId, senderName, outcome);
-      failures.delete(chatId);
+      answered(chatId);
       return;
     }
     const text = await replyToCustomer(
@@ -411,7 +435,7 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
       await sendWithRetry(chatId, filled);
       logMessage(chatId, "out", filled);
     }
-    failures.delete(chatId);
+    answered(chatId);
   } catch (err) {
     if (err instanceof Anthropic.RateLimitError) {
       console.warn("[claude] rate limited");
@@ -420,15 +444,18 @@ async function reply(chatId: string, senderName?: string): Promise<void> {
     } else {
       console.error("[bot] error", err);
     }
-    const attempts = (failures.get(chatId) ?? 0) + 1;
-    failures.set(chatId, attempts);
+    const attempts = (failures.get(chatId)?.attempts ?? 0) + 1;
+    failures.set(chatId, { attempts, service: isServiceDown(err) });
     if (attempts < MAX_ATTEMPTS) {
       console.warn(`[bot] reply to ${chatId} failed (attempt ${attempts}); trying again in ${attempts} min`);
       scheduleReply(chatId, senderName, attempts * 60_000);
     } else {
       console.error(`[bot] giving up on ${chatId} after ${attempts} attempts`);
+      // Tried again later, or after a restart: the student and the managers were already told.
+      const rows = recentHistory(chatId, MAX_HISTORY);
+      if (rows.slice(rows.map((m) => m.direction).lastIndexOf("in") + 1).some(isTechApology)) return;
       await notifyHuman(`Бот не смог ответить клиенту ${prettyPhone(chatId)} (техническая ошибка). Ответьте вручную.${chatLink(chatId)}`);
-      await sendLogged(chatId, "Кешіріңіз, қазір техникалық ақау болып тұр. Менеджер жақын арада жауап береді 🙏").catch(
+      await sendLogged(chatId, TECH_APOLOGY).catch(
         (e) => console.error("[bot] could not send the error message", e),
       );
     }
@@ -442,7 +469,8 @@ function enqueue(msg: IncomingMessage): Promise<void> {
 }
 
 // Catch-up: answer customers whose last message got no reply (the bot was restarted or offline,
-// WhatsApp was reconnecting, ...). Only recent messages: a reply days late would look odd.
+// WhatsApp was reconnecting, ...), or only the technical apology. Only recent messages: a reply days late
+// would look odd. While Claude is down, one chat per run is tried; once it works, answered() does the rest.
 const CATCH_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const CATCH_UP_EVERY_MS = 5 * 60 * 1000;
 
@@ -451,11 +479,14 @@ async function catchUp(): Promise<void> {
   if ((await wa.getStatus().catch(() => undefined))?.status !== "CONNECTED") return;
   const since = new Date(Date.now() - CATCH_UP_WINDOW_MS).toISOString();
   const settled = new Date(Date.now() - 60_000).toISOString(); // leave fresh messages to the normal flow
+  let tried = false;
   for (const c of unansweredChats(since)) {
     if (c.last_at > settled || replyTimers.has(c.chat_id) || queues.has(c.chat_id) || waitingChats.has(c.chat_id)) continue;
-    if ((failures.get(c.chat_id) ?? 0) >= MAX_ATTEMPTS) continue; // the manager was told
+    const gaveUp = gaveUpOn(c.chat_id); // the manager was told
+    if (gaveUp && (!failures.get(c.chat_id)?.service || tried)) continue;
     if (await isStaffChat(c.chat_id)) continue;
     if (!(await botMayReply(c.chat_id))) continue;
+    if (gaveUp) tried = true;
     console.log(`[catch-up] answering ${c.chat_id} (last message ${c.last_at})`);
     scheduleReply(c.chat_id, c.name ?? undefined, 1000);
   }
@@ -509,11 +540,7 @@ async function sendFollowUp(chatId: string, n: number, senderName?: string): Pro
   if (!c || dueFollowUp(c) !== n || !(await botMayReply(chatId))) return;
   markFollowUp(chatId, n); // before sending: a failure must not turn into repeated reminders
   const hours = Math.round((Date.now() - Date.parse(c.last_at)) / HOUR);
-  const history: Turn[] = recentHistory(chatId, MAX_HISTORY).map((m) => ({
-    role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
-    text: m.text,
-    image: m.media ?? undefined,
-  }));
+  const history = chatTurns(chatId);
   if (getSettings().scriptMode === "flow") {
     const outcome = remindFlow({ flow: readFlow(), node: flowNodeOf(chatId), history, lead: leadFacts(chatId) });
     if (!outcome) return; // no «молчит» arrow on this card
@@ -590,7 +617,7 @@ async function sendNextCards(): Promise<void> {
   const due = dueNextCards();
   if (!due.length || (await wa.getStatus().catch(() => undefined))?.status !== "CONNECTED") return;
   for (const { chat_id: chatId, name } of due) {
-    if (replyTimers.has(chatId) || queues.has(chatId) || waitingChats.has(chatId)) continue;
+    if (replyTimers.has(chatId) || queues.has(chatId) || waitingChats.has(chatId) || gaveUpOn(chatId)) continue;
     if (!(await botMayReply(chatId))) continue;
     void customerTurn(chatId, name ?? undefined, () => sendNextCard(chatId, name ?? undefined));
   }
@@ -598,13 +625,11 @@ async function sendNextCards(): Promise<void> {
 
 async function sendNextCard(chatId: string, senderName?: string): Promise<void> {
   // Check again inside the queue: the student may have written, or a manager paused the chat.
-  if (replyTimers.has(chatId) || !(await botMayReply(chatId))) return;
+  // Nor while their message can't be answered: catchUp() tries that, and the card comes after it.
+  if (replyTimers.has(chatId) || gaveUpOn(chatId) || !(await botMayReply(chatId))) return;
   const at = nextCardAt(chatId);
   if (at && Date.now() - Date.parse(at) > NEXT_CARD_GIVE_UP_MS) return setNextCardAt(chatId, undefined);
-  const history: Turn[] = recentHistory(chatId, MAX_HISTORY).map((m) => ({
-    role: m.direction === "in" ? ("user" as const) : ("assistant" as const),
-    text: m.text,
-  }));
+  const history = chatTurns(chatId);
   // Also when the card is no longer due: their reply may have been left to this turn.
   if (history.at(-1)?.role === "user") return reply(chatId, senderName);
   if (!at || Date.parse(at) > Date.now() || getSettings().scriptMode !== "flow") return;
