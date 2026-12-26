@@ -196,6 +196,18 @@ td.nowrap, td .nowrap { white-space: nowrap; }
 td.facts { min-width: 220px; max-width: 360px; }
 td.facts div + div { margin-top: 4px; }
 
+/* «Переданы менеджеру»: the whole table, or (a chat is open) a short list with the conversation beside it */
+#handed-table tr[data-chat] { cursor: pointer; }
+#handed-table tr[data-chat]:hover td, #handed-table tr.active td { background: var(--bg); }
+#handed.open { display: grid; grid-template-columns: 340px 1fr; gap: 16px; height: calc(100vh - 160px); min-height: 480px; }
+#handed.open .handed-list { overflow-y: auto; }
+#handed.open .hint, #handed.open td.nowrap .muted, #handed.open th:nth-child(n + 3), #handed.open td:nth-child(n + 3) { display: none; }
+.chat-head select { padding: 6px 8px; }
+@media (max-width: 1000px) {
+  #handed.open { grid-template-columns: 1fr; }
+  #handed.open .handed-list { display: none; }
+}
+
 /* WhatsApp */
 .wa-status { font-size: 15px; margin: 8px 0 16px; }
 .qr { display: grid; place-items: center; min-height: 260px; background: #fff; border-radius: 8px; margin-bottom: 12px; }

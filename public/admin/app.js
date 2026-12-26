@@ -137,7 +137,7 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- routing ----------
 // URLs: /admin/overview, /admin/chats, /admin/chats/<chat id>, /admin/leads?stage=<stage>,
-//       /admin/handed, /admin/export, /admin/tuning, /admin/tuning/flow, /admin/whatsapp, /admin/server
+//       /admin/handed, /admin/handed/<chat id>, /admin/export, /admin/tuning, /admin/tuning/flow, /admin/whatsapp, /admin/server
 const TABS = ["overview", "chats", "handed", "export", "calendar", "leads", "questions", "tuning", "whatsapp", "server"];
 const TAB_TITLES = { overview: "Обзор", chats: "Чаты", handed: "Переданы менеджеру", export: "Выгрузка", calendar: "Календарь", leads: "Заявки", questions: "Вопросы", tuning: "Настройка бота", whatsapp: "WhatsApp", server: "Сервер" };
 const BASE = "/admin";
@@ -152,6 +152,7 @@ function parseRoute() {
   return {
     tab,
     chatId: tab === "chats" && parts[1] ? decodeURIComponent(parts[1]) : null,
+    handedId: tab === "handed" && parts[1] ? decodeURIComponent(parts[1]) : null,
     questionId: tab === "questions" && parts[1] ? Number(parts[1]) : null,
     calDay: tab === "calendar" && /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : null,
     stage: new URLSearchParams(location.search).get("stage") ?? "",
@@ -188,6 +189,7 @@ function applyRoute() {
     $("#lead-filter").value = r.stage;
     loaders.leads();
   } else if (r.tab === "handed") {
+    handedId = r.handedId;
     loaders.handed();
   } else if (r.tab === "tuning") {
     if (tabChanged || !loaded.has(r.tab)) loaders.tuning();
@@ -204,6 +206,7 @@ $("#tabs").addEventListener("click", (e) => {
   const tab = e.target.dataset?.tab;
   if (!tab) return;
   if (tab === "chats" && openChatId && currentTab !== "chats") return navigate(`chats/${chatPath(openChatId)}`);
+  if (tab === "handed" && handedId && currentTab !== "handed") return navigate(`handed/${chatPath(handedId)}`);
   navigate(tab === "leads" && $("#lead-filter").value ? `leads?stage=${$("#lead-filter").value}` : tab);
 });
 
@@ -459,13 +462,30 @@ $("#chat-list").addEventListener("click", (e) => {
 async function openChat(id, keepScroll = false) {
   openChatId = id;
   renderChatList();
+  await showChat($("#chat-view"), id, { keepScroll, refresh: () => loaders.chats() });
+}
+
+/** What the student told the bot in their own words (the AI sometimes saves a list as '["…"]'). */
+const studentFacts = (l) =>
+  [l.startedPrep, l.priorities, l.notes].filter(Boolean).map((t) => String(t).replace(/^\["?|"?\]$/g, "").replace(/","/g, "; "));
+
+/**
+ * A conversation with its reply box, drawn into `view` («Чаты» and «Переданы менеджеру» share it).
+ * `refresh` redraws it after an action; `details` adds the stage and the student's own words on top;
+ * `onClose` adds a close button.
+ */
+async function showChat(view, id, { keepScroll = false, refresh, details = false, onClose } = {}) {
+  view.dataset.want = id;
   const [{ chat, messages }, leads] = await Promise.all([api(`chats/${encodeURIComponent(id)}/messages`), api("leads")]);
+  if (view.dataset.want !== id) return; // another chat was opened (or this one closed) meanwhile
+  if (view.dataset.chat === id && view.contains(document.activeElement) && document.activeElement.matches("select")) return; // stage list open
   const lead = leads.find((l) => l.chatId === id);
-  const view = $("#chat-view");
   const sameChat = view.dataset.chat === id;
-  const prevScroll = keepScroll && sameChat ? view.querySelector(".bubbles")?.scrollTop : null;
+  // A refresh keeps the place, except at the end of the chat: there the new messages should show.
+  const old = keepScroll && sameChat ? view.querySelector(".bubbles") : null;
+  const prevScroll = old && old.scrollHeight - old.scrollTop - old.clientHeight > 40 ? old.scrollTop : null;
   // Keep what the manager is typing when the chat refreshes itself.
-  const input = view.querySelector("#chat-text");
+  const input = view.querySelector(".chat-text");
   const draft = sameChat && input ? { value: input.value, focused: document.activeElement === input, at: input.selectionStart } : null;
   view.dataset.chat = id;
   const leadBits = lead
@@ -478,6 +498,7 @@ async function openChat(id, keepScroll = false) {
         lead.targetScore && `🎯 ${lead.targetScore}`,
         lead.parentPhone && `📞 ${lead.parentPhone}`,
         lead.paymentPreference && `💳 ${lead.paymentPreference}`,
+        ...(details ? studentFacts(lead).map((t) => `💬 ${t}`) : []),
         ...(lead.tags ?? []).map((t) => `🏷 ${t}`),
       ].filter(Boolean)
     : [];
@@ -485,8 +506,10 @@ async function openChat(id, keepScroll = false) {
     <div class="chat-head">
       <div><strong>${esc(lead?.name || chat?.name || phone(id))}</strong> <span class="muted">${esc(phone(id))}</span></div>
       <div class="row">
-        <button class="btn" id="chat-pause">${chat?.paused ? "▶ Вернуть бота" : "⏸ Взять диалог (пауза бота)"}</button>
-        <button class="btn ghost" id="chat-reset" title="Бот забудет этот диалог (сообщения останутся здесь)">Сбросить память бота</button>
+        ${details && lead ? stageSelect(lead) : ""}
+        <button class="btn chat-pause">${chat?.paused ? "▶ Вернуть бота" : "⏸ Взять диалог (пауза бота)"}</button>
+        <button class="btn ghost chat-reset" title="Бот забудет этот диалог (сообщения останутся здесь)">Сбросить память бота</button>
+        ${onClose ? '<button class="btn ghost chat-close">✕ Закрыть</button>' : ""}
       </div>
     </div>
     ${leadBits.length ? `<div class="lead-box">${leadBits.map(esc).join(" · ")}</div>` : ""}
@@ -507,14 +530,14 @@ async function openChat(id, keepScroll = false) {
         } · ${time(m.created_at)}</div></div>`,
       )
       .join("")}</div>
-    <form id="chat-send" class="row">
-      <input id="chat-text" placeholder="Написать от менеджера… (бот продолжит отвечать)" autocomplete="off" />
+    <form class="row chat-send">
+      <input class="chat-text" placeholder="Написать от менеджера… (бот продолжит отвечать)" autocomplete="off" />
       <button class="btn primary" type="submit">Отправить</button>
     </form>`;
   const bubbles = view.querySelector(".bubbles");
-  bubbles.scrollTop = keepScroll && prevScroll != null ? prevScroll : bubbles.scrollHeight;
+  bubbles.scrollTop = prevScroll ?? bubbles.scrollHeight;
+  const box = view.querySelector(".chat-text");
   if (draft) {
-    const box = $("#chat-text");
     box.value = draft.value;
     if (draft.focused) {
       box.focus();
@@ -522,25 +545,32 @@ async function openChat(id, keepScroll = false) {
     }
   }
 
-  $("#chat-pause").onclick = async () => {
+  if (onClose) view.querySelector(".chat-close").onclick = onClose;
+  view.querySelector(".chat-pause").onclick = async () => {
     await api(`chats/${encodeURIComponent(id)}/pause`, { method: "POST", body: { paused: !chat?.paused } });
     toast(chat?.paused ? "Бот снова отвечает в этом чате" : "Бот на паузе в этом чате");
-    loaders.chats();
+    refresh();
   };
-  $("#chat-reset").onclick = async () => {
+  view.querySelector(".chat-reset").onclick = async () => {
     if (!confirm("Бот забудет этот диалог и начнёт заново со следующего сообщения. Продолжить?")) return;
     await api(`chats/${encodeURIComponent(id)}/reset`, { method: "POST" });
     toast("Память бота для этого чата сброшена");
   };
-  $("#chat-send").onsubmit = async (e) => {
+  view.querySelector(".chat-send").onsubmit = async (e) => {
     e.preventDefault();
-    const text = $("#chat-text").value.trim();
-    if (!text) return;
+    const text = box.value.trim();
+    if (!text || view.dataset.sending) return;
+    view.dataset.sending = "1"; // a second Enter must not send it twice
     try {
       await api(`chats/${encodeURIComponent(id)}/send`, { method: "POST", body: { text } });
-      loaders.chats();
+      // The box may have been redrawn by a refresh while the message was on its way.
+      const now = view.dataset.chat === id ? view.querySelector(".chat-text") : null;
+      if (now?.value.trim() === text) now.value = "";
+      if (view.dataset.want === id) refresh();
     } catch (err) {
       toast(err.message);
+    } finally {
+      delete view.dataset.sending;
     }
   };
 }
@@ -851,34 +881,49 @@ loaders.leads = async () => {
 };
 
 // ---------- handed over to a manager ----------
-loaders.handed = async () => {
+// The list of students; a click on one opens the conversation next to it (/admin/handed/<chat id>).
+let handedId = null;
+
+async function renderHanded() {
   const rows = (await api("leads")).filter((l) => l.stage === "handed_over");
   $("#handed-count").textContent = rows.length;
-  // What the student told the bot, one fact per line (the AI sometimes saves a list as '["…"]').
-  const facts = (l) =>
-    [l.startedPrep, l.priorities, l.notes]
-      .filter(Boolean)
-      .map((t) => `<div>${esc(String(t).replace(/^\["?|"?\]$/g, "").replace(/","/g, "; "))}</div>`)
-      .join("");
+  if (document.activeElement?.matches("#handed-table select")) return; // don't close a stage list the manager has open
   $("#handed-table").innerHTML = `
     <tr><th>Имя</th><th>Телефон</th><th>Этап</th><th>Класс</th><th>Предметы</th><th>Результат теста</th><th>Специальность</th><th>Что рассказал ученик</th></tr>
     ${rows
       .map(
-        (l) => `<tr>
-          <td><a href="${BASE}/chats/${chatPath(l.chatId)}" data-chat="${esc(l.chatId)}">${esc(l.name || l.whatsappName || "Без имени")}</a><div class="muted nowrap" title="Последнее обновление">${time(l.updatedAt)}</div></td>
+        (l) => `<tr data-chat="${esc(l.chatId)}" class="${l.chatId === handedId ? "active" : ""}">
+          <td><a href="${BASE}/handed/${chatPath(l.chatId)}">${esc(l.name || l.whatsappName || "Без имени")}</a><div class="muted nowrap" title="Последнее обновление">${time(l.updatedAt)}</div></td>
           <td class="nowrap">${esc(phone(l.chatId))}${l.parentPhone ? `<div class="muted">Родитель: ${esc(l.parentPhone)}</div>` : ""}</td>
           <td>${stageSelect(l)}</td><td>${esc(l.grade)}</td><td>${esc(l.subjects)}</td>
           <td>${esc(l.testResult)}${l.targetScore ? `<div class="muted">Цель: ${esc(l.targetScore)}</div>` : ""}</td><td>${esc(l.specialty)}</td>
-          <td class="facts">${facts(l)}${l.tags?.length ? `<div class="row wrap-tight">${labelTags(l.tags)}</div>` : ""}</td></tr>`,
+          <td class="facts">${studentFacts(l).map((t) => `<div>${esc(t)}</div>`).join("")}${l.tags?.length ? `<div class="row wrap-tight">${labelTags(l.tags)}</div>` : ""}</td></tr>`,
       )
       .join("") || '<tr><td colspan="8" class="muted">Пока никого не передали менеджеру.</td></tr>'}`;
+}
+
+loaders.handed = async () => {
+  const view = $("#handed-chat");
+  const opened = handedId !== (view.dataset.want || null);
+  $("#handed").classList.toggle("open", Boolean(handedId));
+  view.classList.toggle("hidden", !handedId);
+  if (opened) view.innerHTML = view.dataset.chat = view.dataset.want = "";
+  await Promise.all([
+    renderHanded().then(() => opened && $("#handed-table tr.active")?.scrollIntoView({ block: "nearest" })),
+    handedId &&
+      showChat(view, handedId, { keepScroll: true, details: true, refresh: () => loaders.handed(), onClose: () => navigate("handed") }),
+  ]);
 };
-$("#handed-table").addEventListener("change", (e) => changeStage(e).then(loaders.handed));
+$("#handed").addEventListener("change", (e) => {
+  if (!e.target.dataset.lead) return;
+  e.target.blur();
+  changeStage(e).then(loaders.handed);
+});
 $("#handed-table").addEventListener("click", (e) => {
-  const a = e.target.closest("a[data-chat]");
-  if (!a || e.metaKey || e.ctrlKey) return; // ⌘/Ctrl-click: a new browser tab
+  const row = e.target.closest("tr[data-chat]");
+  if (!row || e.target.closest("select") || e.metaKey || e.ctrlKey) return; // ⌘/Ctrl-click on the name: a new browser tab
   e.preventDefault();
-  navigate(`chats/${chatPath(a.dataset.chat)}`);
+  navigate(`handed/${chatPath(row.dataset.chat)}`);
 });
 
 // ---------- questions & knowledge base ----------
@@ -1311,7 +1356,7 @@ async function start() {
     if (document.hidden || $("#app").classList.contains("hidden")) return;
     refreshHeader();
     loadPhones().then(() => {
-      if (currentTab === "overview" || currentTab === "chats") loaders[currentTab]().catch(() => {});
+      if (["overview", "chats", "handed"].includes(currentTab)) loaders[currentTab]().catch(() => {});
     });
   }, 15000);
 }
