@@ -11,12 +11,27 @@ import {
 // WAHA should answer within seconds; a hung request must not block a chat forever.
 const WAHA_TIMEOUT_MS = 30_000;
 
+// WhatsApp shows some first messages (mostly from people who tapped an ad) only on the phone. Linked devices
+// get an empty envelope, which WAHA reports only as a raw engine event. WAHA asks the phone for the text, which
+// sometimes comes within seconds; if it doesn't, the customer is answered without it.
+const HIDDEN_WAIT_MS = 15_000;
+const HIDDEN_TEXT = "📵 (сообщение из рекламы: видно только в WhatsApp на телефоне)";
+
+interface RawMessage {
+  key?: { id?: string; remoteJid?: string; fromMe?: boolean };
+  pushName?: string;
+  messageStubParameters?: string[];
+}
+
 /**
  * Talks to a WAHA container (https://waha.devlike.pro). WAHA holds the
  * WhatsApp session and POSTs "message" events to /webhooks/waha
  * (WHATSAPP_HOOK_URL in docker-compose.yml).
  */
 export class WahaClient implements WhatsAppClient {
+  /** Hidden messages (by WhatsApp message id) whose text may still arrive. */
+  private hidden = new Map<string, NodeJS.Timeout>();
+
   constructor(
     private app: Express,
     private baseUrl: string,
@@ -30,11 +45,16 @@ export class WahaClient implements WhatsAppClient {
       res.sendStatus(200);
       const { event, payload } = req.body ?? {};
       if (!payload) return;
+      if (event === "engine.event") {
+        if (payload.event === "messages.upsert") this.waitForHidden(payload.data?.messages ?? [], onMessage);
+        return;
+      }
       // "message" brings customers' messages; "message.any" also brings the store's own ones
       // (a manager answering from the phone), which are the only ones taken from it.
       if (event === "message" ? payload.fromMe : event !== "message.any" || !payload.fromMe) return;
       const chatId: string = payload.fromMe ? payload.to : payload.from;
       if (!chatId || chatId.endsWith("@g.us") || chatId.endsWith("@broadcast") || chatId.endsWith("@newsletter")) return;
+      this.stopWaiting(String(payload.id ?? "").split("_")[2] ?? ""); // "false_<chat>_<message id>"
       const caption: string = payload.body ?? "";
       const media = payload.media as { url?: string; mimetype?: string; error?: unknown } | undefined | null;
       const mimetype = media?.mimetype;
@@ -57,6 +77,31 @@ export class WahaClient implements WhatsAppClient {
       }).catch((err) => console.error("[waha] handler error", err));
     });
     console.log(`[waha] webhook ready at /webhooks/waha (session "${this.session}")`);
+  }
+
+  private waitForHidden(messages: RawMessage[], onMessage: MessageHandler): void {
+    for (const { key, pushName, messageStubParameters } of messages) {
+      if (messageStubParameters?.[0] !== "Message absent from node" || !key?.id || key.fromMe) continue;
+      const chatId = key.remoteJid?.replace("@s.whatsapp.net", "@c.us") ?? "";
+      if (!/@(lid|c\.us)$/.test(chatId)) continue; // groups, statuses, channels
+      const id = key.id;
+      this.stopWaiting(id);
+      this.hidden.set(
+        id,
+        setTimeout(() => {
+          this.hidden.delete(id);
+          console.log(`[waha] ${chatId}: a message only the phone can show`);
+          onMessage({ chatId, text: HIDDEN_TEXT, senderName: pushName }).catch((err) =>
+            console.error("[waha] handler error", err),
+          );
+        }, HIDDEN_WAIT_MS),
+      );
+    }
+  }
+
+  private stopWaiting(id: string): void {
+    clearTimeout(this.hidden.get(id));
+    this.hidden.delete(id);
   }
 
   /** Fetch a media file WAHA saved; its URL may name WAHA's own host, so use ours. */
