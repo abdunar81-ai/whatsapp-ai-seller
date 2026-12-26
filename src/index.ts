@@ -469,9 +469,9 @@ function enqueue(msg: IncomingMessage): Promise<void> {
 }
 
 // Catch-up: answer customers whose last message got no reply (the bot was restarted or offline,
-// WhatsApp was reconnecting, ...), or only the technical apology. Only recent messages: a reply days late
-// would look odd. While Claude is down, one chat per run is tried; once it works, answered() does the rest.
-const CATCH_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
+// WhatsApp was reconnecting, ...), or only the technical apology. Older ones too, up to two weeks: a late
+// answer is better than none. While Claude is down, one chat per run is tried; once it works, answered() does the rest.
+const CATCH_UP_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const CATCH_UP_EVERY_MS = 5 * 60 * 1000;
 
 async function catchUp(): Promise<void> {
