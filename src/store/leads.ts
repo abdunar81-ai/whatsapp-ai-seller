@@ -1,4 +1,5 @@
 import { db, now } from "../db.js";
+import { queueForCrm } from "./crm.js";
 
 export const LEAD_STAGES = [
   "new",
@@ -115,6 +116,7 @@ export function upsertLead(
     `INSERT INTO leads (chat_id, stage, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (chat_id) DO UPDATE SET stage = excluded.stage, data = excluded.data, updated_at = excluded.updated_at`,
   ).run(chatId, s, JSON.stringify(data), createdAt, updatedAt);
+  if (s === "handed_over" && before?.stage !== "handed_over") queueForCrm(chatId);
   return { before, after };
 }
 

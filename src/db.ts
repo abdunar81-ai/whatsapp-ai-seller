@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+-- Students sent to amoCRM, or waiting to be (store/crm.ts).
+CREATE TABLE IF NOT EXISTS crm (
+  chat_id TEXT PRIMARY KEY,
+  lead_id INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  next_try_at TEXT NOT NULL,
+  sent_at TEXT
+);
 `);
 
 // Columns added after the first release.

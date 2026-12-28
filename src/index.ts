@@ -23,6 +23,7 @@ import {
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getSettings } from "./store/settings.js";
+import { syncCrm } from "./crm/amocrm.js";
 import { phoneFor } from "./store/phones.js";
 import { dueNextCards, flowNodeOf, nextCardAt, pauseAfter, readFlow, setFlowNode, setNextCardAt } from "./store/flow.js";
 import { findLibrary } from "./store/library.js";
@@ -588,6 +589,7 @@ async function sendFollowUp(chatId: string, n: number, senderName?: string): Pro
 const SHORT_PAUSE_MS = 10_000;
 const HOLD_TURN_MS = 30_000; // all short pauses of one turn together: other students are waiting
 const NEXT_CARDS_EVERY_MS = 10_000;
+const CRM_EVERY_MS = 20_000;
 const NEXT_CARD_GIVE_UP_MS = 24 * HOUR;
 const nextCardFailures = new Map<string, number>();
 
@@ -774,6 +776,7 @@ setTimeout(() => {
   void run();
   setInterval(run, CATCH_UP_EVERY_MS);
   setInterval(() => void sendNextCards().catch((err) => console.error("[flow] next cards failed", err)), NEXT_CARDS_EVERY_MS);
+  setInterval(() => void syncCrm(notifyHuman).catch((err) => console.error("[amocrm] failed", err)), CRM_EVERY_MS);
 }, 30_000);
 
 // Baileys reconnects by itself; WAHA gives up after a long outage and needs a restart.

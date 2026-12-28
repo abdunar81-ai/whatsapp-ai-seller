@@ -46,6 +46,14 @@ WhatsApp customer ──► WhatsApp connector (Baileys or WAHA) ──► Expre
 
 Pick the connector with `WHATSAPP_PROVIDER=waha|baileys` (default `waha`).
 
+## amoCRM
+
+With `AMOCRM_TOKEN` in `.env`, a student who reaches the stage «Передан менеджеру» goes to amoCRM about a minute
+later, once per student: a new contact and deal, a new deal on an existing contact, or a note on a deal that is
+already open. The note holds what the student told the bot, the link to the chat and the whole conversation.
+If amoCRM is unavailable, students wait in a queue (table `crm`) and are sent later. Account, pipeline and tag:
+`src/config.ts`. Code: `src/crm/amocrm.ts`.
+
 ## Run on the server (Docker + WAHA)
 
 ```bash

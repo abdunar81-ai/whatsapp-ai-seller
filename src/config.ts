@@ -26,6 +26,11 @@ const schema = z.object({
   SESSION_SECRET: z.string().default(""),
   // The test bot (Telegram) sends finished results to POST /api/test-result with this secret (empty = off)
   TEST_RESULT_SECRET: z.string().default(""),
+  // amoCRM: students at «Передан менеджеру» become deals there (empty token = off)
+  AMOCRM_TOKEN: z.string().trim().default(""),
+  AMOCRM_URL: z.string().default("https://mirasacademy.amocrm.ru"),
+  AMOCRM_PIPELINE_ID: z.coerce.number().default(9888990), // «2025»
+  AMOCRM_TAG: z.string().default("WhatsApp бот"),
 });
 
 export const config = schema.parse(process.env);
