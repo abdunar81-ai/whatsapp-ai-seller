@@ -67,14 +67,15 @@ async function findOpenDeal(contacts: Contact[]): Promise<Deal | undefined> {
   return other;
 }
 
-/** The pipeline's first working stage. Without it amoCRM would use the main pipeline's one. */
-async function firstStatus(): Promise<number> {
+/** The stage new deals land in; if it was deleted in amoCRM, the pipeline's first working stage. */
+async function newDealStatus(): Promise<number> {
   const p = await amo<{ _embedded: { statuses: { id: number; sort: number; type: number }[] } }>("GET", `leads/pipelines/${config.AMOCRM_PIPELINE_ID}`);
-  const first = p?._embedded.statuses
+  const stages = (p?._embedded.statuses ?? [])
     .filter((s) => s.type !== 1 && !CLOSED.has(s.id)) // type 1 = «Неразобранное»
-    .sort((a, b) => a.sort - b.sort)[0];
-  if (!first) throw new Error(`amoCRM: no stages in pipeline ${config.AMOCRM_PIPELINE_ID}`);
-  return first.id;
+    .sort((a, b) => a.sort - b.sort);
+  const stage = stages.find((s) => s.id === config.AMOCRM_STATUS_ID) ?? stages[0];
+  if (!stage) throw new Error(`amoCRM: no stages in pipeline ${config.AMOCRM_PIPELINE_ID}`);
+  return stage.id;
 }
 
 const studentName = (lead: Lead | undefined, phone: string | undefined) => lead?.name || lead?.whatsappName || (phone ? `+${phone}` : "Аты белгісіз");
@@ -88,7 +89,7 @@ async function dealFor(lead: Lead | undefined, phone: string | undefined): Promi
   const deal = {
     name: `WhatsApp бот: ${name}`,
     pipeline_id: config.AMOCRM_PIPELINE_ID,
-    status_id: await firstStatus(),
+    status_id: await newDealStatus(),
     tags_to_add: [{ name: config.AMOCRM_TAG }],
   };
   if (contacts[0]) {

@@ -30,6 +30,7 @@ const schema = z.object({
   AMOCRM_TOKEN: z.string().trim().default(""),
   AMOCRM_URL: z.string().default("https://mirasacademy.amocrm.ru"),
   AMOCRM_PIPELINE_ID: z.coerce.number().default(9888990), // «2025»
+  AMOCRM_STATUS_ID: z.coerce.number().default(78605954), // «Жұмысқа алдым»: the stage new deals land in
   AMOCRM_TAG: z.string().default("WhatsApp бот"),
 });
 
