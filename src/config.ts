@@ -15,6 +15,9 @@ const schema = z.object({
   // WAHA's folder for that session (mounted read-only): tells which number hides behind a privacy id
   WAHA_SESSION_DIR: z.string().default("waha-sessions/noweb/default"),
   ADMIN_PHONE: z.string().default(""),
+  // Total the bot may spend on Claude, in dollars, counted from a moment (0 = no limit): store/budget.ts
+  AI_BUDGET_USD: z.coerce.number().min(0).default(0),
+  AI_BUDGET_FROM: z.string().trim().regex(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)?$/, "use 2026-12-29T12:00:00Z").default(""),
   // Admin panel (empty password = panel disabled)
   ADMIN_PASSWORD: z.string().default(""),
   // Public address of the admin panel, used in links sent to WhatsApp

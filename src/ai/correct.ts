@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { Turn } from "./seller.js";
+import { checkBudget } from "../store/budget.js";
 import { recordUsage } from "../store/usage.js";
 
 const client = new Anthropic();
@@ -28,6 +29,7 @@ export async function correctTranscript(chatId: string, raw: string, history: Tu
     .map((t) => `${t.role === "user" ? "Student" : "Center"}: ${t.text}`)
     .join("\n");
   try {
+    checkBudget();
     const res = await client.messages.parse({
       model: MODEL,
       max_tokens: 4000,

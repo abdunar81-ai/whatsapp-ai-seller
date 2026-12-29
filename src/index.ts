@@ -22,6 +22,7 @@ import {
 } from "./store/chats.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { BudgetError, budgetWarning } from "./store/budget.js";
 import { getSettings } from "./store/settings.js";
 import { syncCrm } from "./crm/amocrm.js";
 import { phoneFor } from "./store/phones.js";
@@ -351,6 +352,7 @@ const failures = new Map<string, { attempts: number; service: boolean }>();
 const gaveUpOn = (chatId: string) => (failures.get(chatId)?.attempts ?? 0) >= MAX_ATTEMPTS;
 
 function isServiceDown(err: unknown): boolean {
+  if (err instanceof BudgetError) return true;
   if (!(err instanceof Anthropic.APIError)) return false;
   const status = err.status as number | undefined; // none: no connection
   return status === undefined || [401, 402, 403, 408, 429].includes(status) || status >= 500 || /credit balance/i.test(err.message);
@@ -772,12 +774,24 @@ setTimeout(() => {
   const run = () => {
     catchUp().catch((err) => console.error("[catch-up] failed", err));
     followUps().catch((err) => console.error("[follow-up] failed", err));
+    warnAboutBudget().catch((err) => console.error("[budget] warning failed", err));
   };
   void run();
   setInterval(run, CATCH_UP_EVERY_MS);
   setInterval(() => void sendNextCards().catch((err) => console.error("[flow] next cards failed", err)), NEXT_CARDS_EVERY_MS);
   setInterval(() => void syncCrm(notifyHuman).catch((err) => console.error("[amocrm] failed", err)), CRM_EVERY_MS);
 }, 30_000);
+
+// Tell the managers once when the money set aside for the AI runs low, and once when it is gone.
+async function warnAboutBudget(): Promise<void> {
+  const level = budgetWarning();
+  if (!level) return;
+  await notifyHuman(
+    level === "empty"
+      ? "Баланс ИИ закончился. Бот не отвечает ученикам, пока баланс не пополнят. Отвечайте вручную."
+      : "Баланс ИИ заканчивается. Когда он закончится, бот перестанет отвечать ученикам. Пополните заранее.",
+  );
+}
 
 // Baileys reconnects by itself; WAHA gives up after a long outage and needs a restart.
 if (config.WHATSAPP_PROVIDER === "waha") {

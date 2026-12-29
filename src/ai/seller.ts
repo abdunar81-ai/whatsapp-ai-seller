@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import { LEAD_STAGES, getLead, knownTags, upsertLead } from "../store/leads.js";
 import { getSettings, readScript } from "../store/settings.js";
 import { knowledgeText } from "../store/questions.js";
+import { checkBudget } from "../store/budget.js";
 import { recordUsage } from "../store/usage.js";
 import { readImage } from "../media.js";
 import { findLibrary, libraryText, type LibraryItem } from "../store/library.js";
@@ -266,6 +267,7 @@ export async function replyToCustomer(ctx: SellerContext, history: Turn[]): Prom
     ? {}
     : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
 
+  checkBudget();
   const runner = client.beta.messages.toolRunner({
     model: settings.model,
     max_tokens: 16000,

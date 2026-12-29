@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { checkBudget } from "../store/budget.js";
 import { recordUsage } from "../store/usage.js";
 
 const client = new Anthropic({ timeout: 90_000, maxRetries: 2 });
@@ -22,6 +23,7 @@ export async function describeAttachment(chatId: string, file: { data: Buffer; m
           type: "image",
           source: { type: "base64", media_type: file.mimetype as "image/jpeg" | "image/png" | "image/gif", data },
         };
+  checkBudget();
   const res = await client.messages.create({
     model: MODEL,
     max_tokens: 1000,

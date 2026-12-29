@@ -7,6 +7,7 @@ import { knownTags, type LeadData } from "../store/leads.js";
 import { findLibrary, libraryText } from "../store/library.js";
 import { knowledgeText } from "../store/questions.js";
 import { getSettings } from "../store/settings.js";
+import { checkBudget } from "../store/budget.js";
 import { recordUsage } from "../store/usage.js";
 import type { Turn } from "./seller.js";
 
@@ -119,6 +120,7 @@ function toMessages(turns: Turn[], instruction: string): Anthropic.MessageParam[
 
 async function ask<T extends z.ZodType>(input: FlowInput, turns: Turn[], instruction: string, schema: T): Promise<z.infer<T>> {
   const { model, effort } = getSettings();
+  checkBudget();
   const res = await client.messages.parse({
     model,
     max_tokens: 8000,
